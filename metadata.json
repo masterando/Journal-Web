@@ -1,0 +1,6 @@
+{
+  "name": "Journal",
+  "description": "Neutral Obsidian Monochrome trading journal for disciplined Futures, Spot, and Scalp execution with full Android JSON v9 compatibility.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

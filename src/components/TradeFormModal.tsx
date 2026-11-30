@@ -1,0 +1,979 @@
+import React, { useMemo, useState } from 'react';
+import { Check, ChevronLeft, ChevronRight, ImagePlus, Plus, X } from 'lucide-react';
+import {
+  JournalDataV9,
+  MarketType,
+  RuleCheckStatus,
+  Trade,
+  TradeSide,
+  TradeStatus,
+} from '../types/journal';
+import {
+  calculatePositionSizing,
+  calculateTradePnlFromExit,
+  estimateAutoFeeDollar,
+  getAccountBalance,
+  parseTags,
+  serializeTags,
+} from '../utils/calculations';
+import { formatMoney, toDateTimeLocalInput } from '../utils/format';
+import { formatRuleCheckLabel } from '../utils/i18n';
+import { uid } from '../utils/storage';
+
+interface TradeFormModalProps {
+  isOpen: boolean;
+  marketType: MarketType;
+  data: JournalDataV9;
+  privacyMode: boolean;
+  editingTrade?: Trade | null;
+  presetRuleCheck?: RuleCheckStatus;
+  onClose: () => void;
+  onSave: (trade: Trade, isEdit: boolean, newTagNames: string[]) => void;
+}
+
+const QUICK_PAIRS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'BNBUSDT', 'SUIUSDT'];
+const GRADES = ['A+', 'A', 'B', 'C', 'D', 'F'];
+const EMOTIONS_BEFORE = ['Calm', 'Focused', 'Confident', 'Patient', 'Anxious', 'Impatient', 'FOMO'];
+const EMOTIONS_AFTER = ['Disciplined', 'Satisfied', 'Neutral', 'Relieved', 'Frustrated', 'Regret'];
+
+function compressImageToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxW = 1100;
+        const scale = img.width > maxW ? maxW / img.width : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return resolve(String(reader.result));
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      img.onerror = () => resolve(String(reader.result));
+      img.src = String(reader.result);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+export function TradeFormModal({
+  isOpen,
+  marketType,
+  data,
+  privacyMode,
+  editingTrade,
+  presetRuleCheck,
+  onClose,
+  onSave,
+}: TradeFormModalProps) {
+  const isEdit = Boolean(editingTrade);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+
+  const defaultAccId = editingTrade?.accountId ?? data.accounts[0]?.id ?? 'acc_main';
+
+  const [accountId, setAccountId] = useState(defaultAccId);
+  const [pair, setPair] = useState(editingTrade?.pair ?? 'BTCUSDT');
+  const [side, setSide] = useState<TradeSide>(editingTrade?.side ?? 'LONG');
+  const [leverage, setLeverage] = useState(
+    String(editingTrade?.leverage ?? (marketType === 'SPOT' ? 1 : 20))
+  );
+  const [strategy, setStrategy] = useState(
+    editingTrade?.strategy ?? data.strategies[0]?.name ?? ''
+  );
+  const [riskPercent, setRiskPercent] = useState(
+    String(editingTrade?.riskPercent ?? data.settings.defaultRiskPercent)
+  );
+  const [entryPrice, setEntryPrice] = useState(
+    editingTrade ? String(editingTrade.entryPrice) : ''
+  );
+  const [stopLossPrice, setStopLossPrice] = useState(
+    editingTrade?.stopLossPrice ? String(editingTrade.stopLossPrice) : ''
+  );
+  const [takeProfitPrice, setTakeProfitPrice] = useState(
+    editingTrade?.takeProfitPrice ? String(editingTrade.takeProfitPrice) : ''
+  );
+  const [openTimeStr, setOpenTimeStr] = useState(
+    toDateTimeLocalInput(editingTrade?.openTimeMillis ?? Date.now())
+  );
+
+  // Step 2: Plan & Chart
+  const [ruleCheck, setRuleCheck] = useState<RuleCheckStatus>(
+    editingTrade?.ruleCheck ?? presetRuleCheck ?? 'NOT_CHECKED'
+  );
+  const [selectedTags, setSelectedTags] = useState<string[]>(
+    editingTrade ? parseTags(editingTrade.tags) : []
+  );
+  const [customTagInput, setCustomTagInput] = useState('');
+  const [reasonBefore, setReasonBefore] = useState(editingTrade?.reasonBefore ?? '');
+  const [emotionBefore, setEmotionBefore] = useState(editingTrade?.emotionBefore ?? 'Calm');
+  const [screenshotPath, setScreenshotPath] = useState(editingTrade?.screenshotPath ?? '');
+  const [chartLink, setChartLink] = useState(editingTrade?.chartLink ?? '');
+
+  // Step 3: Outcome
+  const [status, setStatus] = useState<TradeStatus>(editingTrade?.status ?? 'RUN');
+  const [exitPrice, setExitPrice] = useState(
+    editingTrade?.exitPrice ? String(editingTrade.exitPrice) : ''
+  );
+  const [feeDollar, setFeeDollar] = useState(String(editingTrade?.feeDollar ?? 0));
+  const [fundingDollar, setFundingDollar] = useState(String(editingTrade?.fundingDollar ?? 0));
+  const [closeTimeStr, setCloseTimeStr] = useState(
+    editingTrade?.closeTimeMillis ? toDateTimeLocalInput(editingTrade.closeTimeMillis) : toDateTimeLocalInput(Date.now())
+  );
+  const [emotionAfter, setEmotionAfter] = useState(editingTrade?.emotionAfter ?? '');
+  const [grade, setGrade] = useState(editingTrade?.grade ?? '');
+  const [lessonLearned, setLessonLearned] = useState(editingTrade?.lessonLearned ?? '');
+  const [afterScreenshotPath, setAfterScreenshotPath] = useState(
+    editingTrade?.afterScreenshotPath ?? ''
+  );
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const selectedAccount = useMemo(
+    () => data.accounts.find((a) => a.id === accountId) ?? data.accounts[0],
+    [data.accounts, accountId]
+  );
+
+  const accountBalance = useMemo(() => {
+    if (editingTrade) return editingTrade.accountBalanceAtEntry;
+    if (!selectedAccount) return 10000;
+    return getAccountBalance(selectedAccount, data.capitalTransactions, data.trades, data.partialExits);
+  }, [editingTrade, selectedAccount, data]);
+
+  const entryNum = Number(entryPrice) || 0;
+  const slNum = stopLossPrice ? Number(stopLossPrice) : null;
+  const tpNum = takeProfitPrice ? Number(takeProfitPrice) : null;
+  const exitNum = exitPrice ? Number(exitPrice) : null;
+  const riskNum = Number(riskPercent) || 0;
+  const levNum = marketType === 'SPOT' ? 1 : Math.max(1, Number(leverage) || 1);
+
+  const sizing = useMemo(
+    () =>
+      calculatePositionSizing({
+        accountBalance,
+        riskPercent: riskNum,
+        entryPrice: entryNum,
+        stopLossPrice: slNum,
+        takeProfitPrice: tpNum,
+        side,
+        leverage: levNum,
+      }),
+    [accountBalance, riskNum, entryNum, slNum, tpNum, side, levNum]
+  );
+
+  const computedOutcome = useMemo(() => {
+    if (status === 'RUN' || !exitNum || entryNum <= 0) {
+      return { pnlDollar: 0, pnlRMultiple: 0, pnlPercent: 0 };
+    }
+    return calculateTradePnlFromExit({
+      accountBalanceAtEntry: accountBalance,
+      riskPercent: riskNum,
+      entryPrice: entryNum,
+      stopLossPrice: slNum,
+      exitPrice: exitNum,
+      side,
+      leverage: levNum,
+      feeDollar: Number(feeDollar) || 0,
+      fundingDollar: Number(fundingDollar) || 0,
+    });
+  }, [status, exitNum, entryNum, accountBalance, riskNum, slNum, side, levNum, feeDollar, fundingDollar]);
+
+  if (!isOpen) return null;
+
+  const toggleTag = (tagName: string) => {
+    setSelectedTags((prev) =>
+      prev.includes(tagName) ? prev.filter((t) => t !== tagName) : [...prev, tagName]
+    );
+  };
+
+  const handleAddCustomTag = () => {
+    const clean = customTagInput.trim();
+    if (!clean) return;
+    if (!selectedTags.includes(clean)) {
+      setSelectedTags((prev) => [...prev, clean]);
+    }
+    setCustomTagInput('');
+  };
+
+  const handleAutoFee = (feeType: 'maker' | 'taker') => {
+    const pct =
+      feeType === 'maker' ? data.settings.defaultMakerFeePct : data.settings.defaultTakerFeePct;
+    const est = estimateAutoFeeDollar({
+      accountBalanceAtEntry: accountBalance,
+      riskPercent: riskNum,
+      entryPrice: entryNum,
+      stopLossPrice: slNum,
+      side,
+      leverage: levNum,
+      feePct: pct,
+      roundTrip: true,
+    });
+    setFeeDollar(String(est));
+  };
+
+  const handleStatusChange = (nextStatus: TradeStatus) => {
+    setStatus(nextStatus);
+    if (nextStatus !== 'RUN') {
+      if (!exitPrice) {
+        if (nextStatus === 'TP' && tpNum) setExitPrice(String(tpNum));
+        else if (nextStatus === 'SL' && slNum) setExitPrice(String(slNum));
+        else if (nextStatus === 'BEP' && entryNum) setExitPrice(String(entryNum));
+      }
+      if (data.settings.autoFillFeeOnClose && (!Number(feeDollar) || Number(feeDollar) === 0)) {
+        const feePct =
+          nextStatus === 'TP' ? data.settings.defaultMakerFeePct : data.settings.defaultTakerFeePct;
+        const est = estimateAutoFeeDollar({
+          accountBalanceAtEntry: accountBalance,
+          riskPercent: riskNum,
+          entryPrice: entryNum,
+          stopLossPrice: slNum,
+          side,
+          leverage: levNum,
+          feePct,
+          roundTrip: true,
+        });
+        setFeeDollar(String(est));
+      }
+    }
+  };
+
+  const handleFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    setter: (v: string) => void
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const url = await compressImageToDataUrl(file);
+      setter(url);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSubmit = () => {
+    if (!pair.trim()) {
+      setErrorMsg('Asset pair is required.');
+      setStep(1);
+      return;
+    }
+    if (!entryNum || entryNum <= 0) {
+      setErrorMsg('Valid entry price is required.');
+      setStep(1);
+      return;
+    }
+    if (status !== 'RUN' && (!exitNum || exitNum <= 0)) {
+      setErrorMsg('Exit price is required when closing a trade.');
+      setStep(3);
+      return;
+    }
+
+    const nextTradeNumber = editingTrade
+      ? editingTrade.tradeNumber
+      : data.trades.reduce((max, t) => Math.max(max, t.tradeNumber), 0) + 1;
+
+    const openMillis = new Date(openTimeStr).getTime() || Date.now();
+    const closeMillis =
+      status === 'RUN' ? null : new Date(closeTimeStr).getTime() || Date.now();
+
+    const trade: Trade = {
+      id: editingTrade?.id ?? uid('tr'),
+      tradeNumber: nextTradeNumber,
+      marketType,
+      accountId,
+      openTimeMillis: openMillis,
+      closeTimeMillis: closeMillis,
+      pair: pair.trim().toUpperCase(),
+      side: marketType === 'SPOT' ? 'LONG' : side,
+      strategy,
+      accountBalanceAtEntry: accountBalance,
+      riskPercent: riskNum,
+      entryPrice: entryNum,
+      stopLossPrice: slNum,
+      takeProfitPrice: tpNum,
+      exitPrice: status === 'RUN' ? null : exitNum,
+      feeDollar: Number(feeDollar) || 0,
+      fundingDollar: Number(fundingDollar) || 0,
+      isBreakevenMoved: editingTrade?.isBreakevenMoved ?? false,
+      leverage: levNum,
+      reasonBefore: reasonBefore.trim(),
+      emotionBefore,
+      ruleCheck,
+      status,
+      pnlDollar: status === 'RUN' ? 0 : computedOutcome.pnlDollar,
+      pnlRMultiple: status === 'RUN' ? 0 : computedOutcome.pnlRMultiple,
+      pnlPercent: status === 'RUN' ? 0 : computedOutcome.pnlPercent,
+      emotionAfter,
+      grade,
+      lessonLearned: lessonLearned.trim(),
+      screenshotPath,
+      afterScreenshotPath,
+      chartLink: chartLink.trim(),
+      isDummy: false,
+      tags: serializeTags(selectedTags),
+    };
+
+    const existingTagNames = new Set(data.tradeTags.map((t) => t.name.toLowerCase()));
+    const newTags = selectedTags.filter((tg) => !existingTagNames.has(tg.toLowerCase()));
+    onSave(trade, isEdit, newTags);
+  };
+
+  const allAvailableTags = Array.from(
+    new Set([...data.tradeTags.map((t) => t.name), ...selectedTags])
+  );
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-5"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-3xl bg-[#141417] border border-white/[0.08] shadow-2xl overflow-hidden">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-white/[0.06]">
+          <div>
+            <h2 className="text-base font-semibold text-[#F4F4F5]">
+              {isEdit ? `Edit #${editingTrade?.tradeNumber}` : `Log ${marketType === 'FUTURE' ? 'Future' : 'Spot'} Trade`}
+            </h2>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              Step {step} of 3 · {step === 1 ? 'Setup & Risk' : step === 2 ? 'Plan & Chart' : 'Outcome'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-xl bg-[#1D1D22] text-zinc-400 hover:text-white cursor-pointer"
+            aria-label="Close modal"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* 3-Step Switcher */}
+        <div className="grid grid-cols-3 gap-1.5 px-5 sm:px-6 pt-4">
+          {[
+            { num: 1 as const, label: '1. Setup & Risk' },
+            { num: 2 as const, label: '2. Plan & Chart' },
+            { num: 3 as const, label: '3. Outcome' },
+          ].map((item) => (
+            <button
+              key={item.num}
+              type="button"
+              onClick={() => {
+                setErrorMsg('');
+                setStep(item.num);
+              }}
+              className={`py-2 px-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap truncate cursor-pointer ${
+                step === item.num
+                  ? 'bg-[#F4F4F5] text-[#09090B]'
+                  : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-4">
+          {errorMsg && (
+            <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 px-4 py-2.5 text-xs text-rose-400">
+              {errorMsg}
+            </div>
+          )}
+
+          {step === 1 && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">Account</label>
+                  <select
+                    value={accountId}
+                    onChange={(e) => setAccountId(e.target.value)}
+                    className="obsidian-input w-full px-3.5 py-2.5 text-sm"
+                  >
+                    {data.accounts.map((acc) => (
+                      <option key={acc.id} value={acc.id} className="bg-[#141417]">
+                        {acc.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">Strategy</label>
+                  <select
+                    value={strategy}
+                    onChange={(e) => setStrategy(e.target.value)}
+                    className="obsidian-input w-full px-3.5 py-2.5 text-sm"
+                  >
+                    <option value="" className="bg-[#141417]">
+                      Select Strategy
+                    </option>
+                    {data.strategies.map((s) => (
+                      <option key={s.id} value={s.name} className="bg-[#141417]">
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Pair + Side */}
+              <div className="flex items-end gap-3">
+                <div className="flex-1">
+                  <label className="block text-xs text-zinc-400 mb-1.5">Asset Pair *</label>
+                  <input
+                    type="text"
+                    value={pair}
+                    onChange={(e) => setPair(e.target.value.toUpperCase())}
+                    placeholder="BTCUSDT"
+                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm uppercase"
+                  />
+                </div>
+                {marketType === 'FUTURE' && (
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5">Direction</label>
+                    <div className="inline-flex rounded-xl bg-[#1D1D22] p-1 h-[42px] items-center">
+                      <button
+                        type="button"
+                        onClick={() => setSide('LONG')}
+                        className={`px-3.5 h-full rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          side === 'LONG' ? 'bg-emerald-500/20 text-emerald-400' : 'text-zinc-400'
+                        }`}
+                      >
+                        LONG
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSide('SHORT')}
+                        className={`px-3.5 h-full rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          side === 'SHORT' ? 'bg-rose-500/20 text-rose-400' : 'text-zinc-400'
+                        }`}
+                      >
+                        SHORT
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Quick Pair Chips */}
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_PAIRS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPair(p)}
+                    className={`px-2.5 py-1 rounded-lg font-num text-[11px] font-medium transition-colors cursor-pointer ${
+                      pair === p
+                        ? 'bg-[#F4F4F5] text-[#09090B]'
+                        : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+
+              {/* Prices */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">Entry Price *</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={entryPrice}
+                    onChange={(e) => setEntryPrice(e.target.value)}
+                    placeholder="0.00"
+                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">Stop Loss</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={stopLossPrice}
+                    onChange={(e) => setStopLossPrice(e.target.value)}
+                    placeholder="0.00"
+                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">Take Profit</label>
+                  <input
+                    type="number"
+                    step="any"
+                    value={takeProfitPrice}
+                    onChange={(e) => setTakeProfitPrice(e.target.value)}
+                    placeholder="0.00"
+                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">Risk % (RPT)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={riskPercent}
+                    onChange={(e) => setRiskPercent(e.target.value)}
+                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                  />
+                </div>
+                {marketType === 'FUTURE' && (
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5">Leverage (x)</label>
+                    <input
+                      type="number"
+                      step="1"
+                      value={leverage}
+                      onChange={(e) => setLeverage(e.target.value)}
+                      className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                )}
+                <div className={marketType === 'SPOT' ? 'sm:col-span-2' : ''}>
+                  <label className="block text-xs text-zinc-400 mb-1.5">Open Time</label>
+                  <input
+                    type="datetime-local"
+                    value={openTimeStr}
+                    onChange={(e) => setOpenTimeStr(e.target.value)}
+                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-xs"
+                  />
+                </div>
+              </div>
+
+              {/* Live Risk Summary */}
+              <div className="grid grid-cols-3 gap-2.5 rounded-2xl bg-[#09090B] border border-white/[0.06] p-3.5">
+                <div>
+                  <div className="text-[11px] text-zinc-500">Position Size</div>
+                  <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
+                    {formatMoney(sizing.positionSizeUsd, data.settings.displayCurrency, privacyMode, { compact: true })}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-zinc-500">Est. R:R</div>
+                  <div className="font-num text-sm font-semibold text-emerald-400 mt-0.5">
+                    {sizing.estRR ? `1 : ${sizing.estRR.toFixed(2)}` : '—'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-zinc-500">Risk $</div>
+                  <div className="font-num text-sm font-semibold text-amber-400 mt-0.5">
+                    {formatMoney(sizing.riskDollar, data.settings.displayCurrency, privacyMode)}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {step === 2 && (
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1.5">Rule Check</label>
+                <div className="grid grid-cols-3 gap-2">
+                  {(['FULL', 'PARTIAL', 'NOT_CHECKED'] as RuleCheckStatus[]).map((rc) => {
+                    const active = ruleCheck === rc;
+                    const colorClass =
+                      rc === 'FULL'
+                        ? active
+                          ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                          : 'bg-[#1D1D22] text-zinc-400 border-transparent'
+                        : rc === 'PARTIAL'
+                        ? active
+                          ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
+                          : 'bg-[#1D1D22] text-zinc-400 border-transparent'
+                        : active
+                        ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
+                        : 'bg-[#1D1D22] text-zinc-400 border-transparent';
+                    return (
+                      <button
+                        key={rc}
+                        type="button"
+                        onClick={() => setRuleCheck(rc)}
+                        className={`py-2.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${colorClass}`}
+                      >
+                        {formatRuleCheckLabel(rc)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Custom Tags */}
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1.5">Custom Tags</label>
+                <div className="flex flex-wrap gap-1.5 mb-2.5">
+                  {allAvailableTags.map((tg) => {
+                    const active = selectedTags.includes(tg);
+                    return (
+                      <button
+                        key={tg}
+                        type="button"
+                        onClick={() => toggleTag(tg)}
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#F4F4F5] text-[#09090B]'
+                            : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {active && <Check className="h-3 w-3" />}
+                        {tg}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={customTagInput}
+                    onChange={(e) => setCustomTagInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddCustomTag())}
+                    placeholder="Add custom tag..."
+                    className="obsidian-input flex-1 px-3.5 py-2 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddCustomTag}
+                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#1D1D22] text-xs font-medium text-[#F4F4F5] hover:bg-[#27272E] cursor-pointer"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Add
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1.5">Emotion Before</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {EMOTIONS_BEFORE.map((emo) => (
+                    <button
+                      key={emo}
+                      type="button"
+                      onClick={() => setEmotionBefore(emo)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                        emotionBefore === emo
+                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {emo}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1.5">Entry Reason / Thesis</label>
+                <textarea
+                  rows={3}
+                  value={reasonBefore}
+                  onChange={(e) => setReasonBefore(e.target.value)}
+                  placeholder="Confluence, HTF structure, entry trigger..."
+                  className="obsidian-input w-full px-3.5 py-2.5 text-sm resize-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">Chart Link (TradingView)</label>
+                  <input
+                    type="url"
+                    value={chartLink}
+                    onChange={(e) => setChartLink(e.target.value)}
+                    placeholder="https://www.tradingview.com/x/..."
+                    className="obsidian-input w-full px-3.5 py-2.5 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">Before Chart Screenshot</label>
+                  <label className="flex items-center justify-center gap-2 h-[38px] px-3.5 rounded-[14px] bg-[#1D1D22] text-xs text-zinc-300 hover:bg-[#26262D] cursor-pointer">
+                    <ImagePlus className="h-3.5 w-3.5" />
+                    {screenshotPath ? 'Replace Image' : 'Upload Before Chart'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleFileChange(e, setScreenshotPath)}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+              {screenshotPath && (
+                <div className="relative rounded-2xl overflow-hidden border border-white/[0.08] bg-[#09090B]">
+                  <img
+                    src={screenshotPath}
+                    alt="Before entry chart"
+                    referrerPolicy="no-referrer"
+                    className="w-full max-h-44 object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setScreenshotPath('')}
+                    className="absolute top-2 right-2 p-1.5 rounded-full bg-black/70 text-white hover:bg-black cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {step === 3 && (
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1.5">Trade Status</label>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {(['RUN', 'TP', 'SL', 'BEP', 'CLOSE'] as TradeStatus[]).map((st) => {
+                    const active = status === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => handleStatusChange(st)}
+                        className={`py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                          active
+                            ? st === 'TP'
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : st === 'SL'
+                              ? 'bg-rose-500/20 text-rose-400'
+                              : st === 'RUN'
+                              ? 'bg-amber-500/20 text-amber-400'
+                              : 'bg-[#F4F4F5] text-[#09090B]'
+                            : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {status !== 'RUN' && (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1.5">Exit Price *</label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={exitPrice}
+                        onChange={(e) => setExitPrice(e.target.value)}
+                        placeholder="0.00"
+                        className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1.5">Close Time</label>
+                      <input
+                        type="datetime-local"
+                        value={closeTimeStr}
+                        onChange={(e) => setCloseTimeStr(e.target.value)}
+                        className="obsidian-input font-num w-full px-3.5 py-2.5 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-xs text-zinc-400">Fee ($)</label>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleAutoFee('maker')}
+                            className="text-[10px] text-zinc-400 hover:text-[#F4F4F5] underline cursor-pointer"
+                          >
+                            Maker
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAutoFee('taker')}
+                            className="text-[10px] text-zinc-400 hover:text-[#F4F4F5] underline cursor-pointer"
+                          >
+                            Taker
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="number"
+                        step="any"
+                        value={feeDollar}
+                        onChange={(e) => setFeeDollar(e.target.value)}
+                        className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-zinc-400 mb-1.5">Funding ($)</label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={fundingDollar}
+                        onChange={(e) => setFundingDollar(e.target.value)}
+                        className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Preview Calculated PnL */}
+                  <div className="grid grid-cols-3 gap-2.5 rounded-2xl bg-[#09090B] border border-white/[0.06] p-3.5">
+                    <div>
+                      <div className="text-[11px] text-zinc-500">Est. Net PnL</div>
+                      <div
+                        className={`font-num text-sm font-semibold mt-0.5 ${
+                          computedOutcome.pnlDollar > 0
+                            ? 'text-emerald-400'
+                            : computedOutcome.pnlDollar < 0
+                            ? 'text-rose-400'
+                            : 'text-zinc-300'
+                        }`}
+                      >
+                        {formatMoney(computedOutcome.pnlDollar, data.settings.displayCurrency, privacyMode, {
+                          signed: true,
+                        })}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-zinc-500">R-Multiple</div>
+                      <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
+                        {computedOutcome.pnlRMultiple > 0 ? '+' : ''}
+                        {computedOutcome.pnlRMultiple.toFixed(2)}R
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-zinc-500">Account %</div>
+                      <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
+                        {computedOutcome.pnlPercent > 0 ? '+' : ''}
+                        {computedOutcome.pnlPercent.toFixed(2)}%
+                      </div>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1.5">Execution Grade</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {GRADES.map((g) => (
+                    <button
+                      key={g}
+                      type="button"
+                      onClick={() => setGrade(grade === g ? '' : g)}
+                      className={`px-3.5 py-1.5 rounded-xl font-num text-xs font-semibold transition-colors cursor-pointer ${
+                        grade === g
+                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {g}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1.5">Emotion After</label>
+                <div className="flex flex-wrap gap-1.5">
+                  {EMOTIONS_AFTER.map((emo) => (
+                    <button
+                      key={emo}
+                      type="button"
+                      onClick={() => setEmotionAfter(emotionAfter === emo ? '' : emo)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                        emotionAfter === emo
+                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {emo}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1.5">Lesson Learned</label>
+                <textarea
+                  rows={2}
+                  value={lessonLearned}
+                  onChange={(e) => setLessonLearned(e.target.value)}
+                  placeholder="Key takeaway for next execution..."
+                  className="obsidian-input w-full px-3.5 py-2.5 text-sm resize-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1.5">After Chart Screenshot</label>
+                <label className="flex items-center justify-center gap-2 h-[38px] px-3.5 rounded-[14px] bg-[#1D1D22] text-xs text-zinc-300 hover:bg-[#26262D] cursor-pointer">
+                  <ImagePlus className="h-3.5 w-3.5" />
+                  {afterScreenshotPath ? 'Replace After Image' : 'Upload After Chart'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => handleFileChange(e, setAfterScreenshotPath)}
+                    className="hidden"
+                  />
+                </label>
+                {afterScreenshotPath && (
+                  <div className="relative mt-2.5 rounded-2xl overflow-hidden border border-white/[0.08] bg-[#09090B]">
+                    <img
+                      src={afterScreenshotPath}
+                      alt="After outcome chart"
+                      referrerPolicy="no-referrer"
+                      className="w-full max-h-44 object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setAfterScreenshotPath('')}
+                      className="absolute top-2 right-2 p-1.5 rounded-full bg-black/70 text-white hover:bg-black cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Footer Controls */}
+        <div className="flex items-center justify-between gap-3 px-5 sm:px-6 py-4 border-t border-white/[0.06]">
+          <button
+            type="button"
+            onClick={() => (step > 1 ? setStep((s) => (s - 1) as 1 | 2 | 3) : onClose())}
+            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#1D1D22] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            {step === 1 ? 'Cancel' : 'Back'}
+          </button>
+
+          <div className="flex items-center gap-2">
+            {step < 3 && (
+              <button
+                type="button"
+                onClick={() => setStep((s) => (s + 1) as 1 | 2 | 3)}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#1D1D22] text-xs font-semibold text-[#F4F4F5] hover:bg-[#27272F] cursor-pointer"
+              >
+                Next
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleSubmit}
+              className="px-5 py-2.5 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white transition-colors cursor-pointer"
+            >
+              {isEdit ? 'Save Changes' : 'Save Trade'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
