@@ -52,6 +52,7 @@ import {
   uid,
 } from '../utils/storage';
 import { AccountsCapitalManager } from './AccountsCapitalManager';
+import { JournalLogo } from './JournalLogo';
 
 export interface CloudSyncControls {
   user: User | null;
@@ -491,10 +492,8 @@ export function SettingsView({
                 </>
               ) : (
                 <div className="space-y-4">
-                  <div className="flex items-start gap-3.5">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#1D1D22] text-[#F4F4F5] border border-white/[0.08]">
-                      <Cloud className="h-5 w-5" />
-                    </div>
+                  <div className="flex items-center gap-3.5">
+                    <JournalLogo size={56} />
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-[#F4F4F5]">
                         Google Profile &amp; Cloud Sync
@@ -983,6 +982,37 @@ export function SettingsView({
         {/* ==================== SCALP SETTINGS ==================== */}
         {subPage === 'SCALP' && (
           <div className="space-y-4">
+            <div className="bento-card p-5 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-[#F4F4F5]">Navigation Shortcut</div>
+                <div className="text-xs text-zinc-400 mt-0.5">
+                  Show ⚡ ScalpTrade button in sidebar &amp; bottom dock
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={data.settings.showScalpShortcut !== false}
+                aria-label="Show ScalpTrade Shortcut in Navigation"
+                onClick={() =>
+                  updateSettings({
+                    showScalpShortcut: !(data.settings.showScalpShortcut !== false),
+                  })
+                }
+                className={`shrink-0 w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
+                  data.settings.showScalpShortcut !== false ? 'bg-[#F4F4F5]' : 'bg-[#27272E]'
+                }`}
+              >
+                <span
+                  className={`block h-5 w-5 rounded-full transition-transform ${
+                    data.settings.showScalpShortcut !== false
+                      ? 'translate-x-5 bg-[#09090B]'
+                      : 'translate-x-0 bg-zinc-400'
+                  }`}
+                />
+              </button>
+            </div>
+
             <div className="bento-card p-5 space-y-4">
               <div className="grid grid-cols-2 gap-3.5">
                 <div>

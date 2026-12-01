@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -16,15 +16,20 @@ import {
 } from 'lucide-react';
 import {
   AppLanguage,
+  DisplayCurrency,
   JournalDataV9,
   MarketType,
   RiskBreach,
   RiskStatus,
+  RuleCheckStatus,
   RuleItem,
+  SessionTimezone,
+  Trade,
 } from '../types/journal';
 import { formatCountdown, formatMoney, formatPercent } from '../utils/format';
 import { t } from '../utils/i18n';
 import { uid } from '../utils/storage';
+import { TradeNumberBadge } from './TradeNumberBadge';
 
 interface RulesTabProps {
   data: JournalDataV9;
@@ -35,9 +40,15 @@ interface RulesTabProps {
   onLogTradeFromChecklist: (market: MarketType) => void;
 }
 
-interface ChecklistCardProps {
+function ruleCheckLabel(status: RuleCheckStatus): string {
+  if (status === 'FULL') return 'Checked';
+  if (status === 'PARTIAL') return 'Some';
+  return 'Not Checked';
+}
+
+interface UnifiedChecklistCardProps {
   marketType: MarketType;
-  title: string;
+  onChangeMarketType: (market: MarketType) => void;
   rules: RuleItem[];
   breaches: RiskBreach[];
   lang: AppLanguage;
@@ -45,15 +56,15 @@ interface ChecklistCardProps {
   onLogTradeFromChecklist: (market: MarketType) => void;
 }
 
-function ChecklistCard({
+function UnifiedChecklistCard({
   marketType,
-  title,
+  onChangeMarketType,
   rules,
   breaches,
   lang,
   onUpdateData,
   onLogTradeFromChecklist,
-}: ChecklistCardProps) {
+}: UnifiedChecklistCardProps) {
   const [editMode, setEditMode] = useState(false);
   const [addingRule, setAddingRule] = useState(false);
   const [newRuleText, setNewRuleText] = useState('');
@@ -65,6 +76,13 @@ function ChecklistCard({
   const progressPct = totalCount > 0 ? (checkedCount / totalCount) * 100 : 0;
   const allChecked = totalCount > 0 && checkedCount === totalCount;
   const allRulesPassedAndSafe = allChecked && breaches.length === 0;
+
+  const handleSwitchMarket = (next: MarketType) => {
+    if (next === marketType) return;
+    onChangeMarketType(next);
+    setEditingRuleId(null);
+    setEditingRuleText('');
+  };
 
   const toggleRule = (id: string) => {
     if (editMode) return;
@@ -136,21 +154,49 @@ function ChecklistCard({
   };
 
   return (
-    <section className="bento-card overflow-hidden flex flex-col h-full">
+    <section className="w-full rounded-3xl bg-[#1A1A20] border border-white/[0.11] overflow-hidden h-fit">
       <div className="p-4 pb-3.5 space-y-3">
-        {/* Title + N/M Pill on Left, Edit / Reset / + Add on Right */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <h2 className="text-base font-semibold text-[#F4F4F5] truncate">{title}</h2>
-            <span
-              className={`px-2.5 py-0.5 rounded-full font-num text-[11px] font-semibold shrink-0 ${
-                allChecked
-                  ? 'bg-emerald-500/15 text-emerald-400'
-                  : 'bg-[#1D1D22] text-zinc-300'
+        {/* Row 1: Pre-Trade Checklist + N/M pill */}
+        <div className="flex items-center gap-2 min-w-0">
+          <h2 className="text-base font-semibold text-[#F4F4F5] truncate">
+            {t(lang, 'preTradeChecklist')}
+          </h2>
+          <span
+            className={`px-2.5 py-0.5 rounded-full font-num text-[11px] font-semibold shrink-0 ${
+              allChecked
+                ? 'bg-emerald-500/15 text-emerald-400'
+                : 'bg-[#22222A] border border-white/[0.08] text-zinc-300'
+            }`}
+          >
+            {checkedCount}/{totalCount}
+          </span>
+        </div>
+
+        {/* Row 2: Compact Future | Spot Toggle (left) + Edit / Reset / + Add (right) */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="inline-flex w-fit rounded-lg bg-[#22222A] border border-white/[0.08] p-0.5">
+            <button
+              type="button"
+              onClick={() => handleSwitchMarket('FUTURE')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                marketType === 'FUTURE'
+                  ? 'bg-[#F4F4F5] text-[#09090B]'
+                  : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              {checkedCount}/{totalCount}
-            </span>
+              {t(lang, 'future')}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSwitchMarket('SPOT')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                marketType === 'SPOT'
+                  ? 'bg-[#F4F4F5] text-[#09090B]'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+            >
+              {t(lang, 'spot')}
+            </button>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -163,19 +209,19 @@ function ChecklistCard({
               className={`p-2 rounded-xl transition-colors cursor-pointer ${
                 editMode
                   ? 'bg-[#F4F4F5] text-[#09090B]'
-                  : 'bg-[#1D1D22] text-zinc-400 hover:text-[#F4F4F5]'
+                  : 'bg-[#22222A] border border-white/[0.08] text-zinc-400 hover:text-[#F4F4F5]'
               }`}
-              title={editMode ? 'Finish editing' : `Edit ${title}`}
-              aria-label={`Toggle edit mode for ${title}`}
+              title={editMode ? 'Finish editing' : 'Edit checklist'}
+              aria-label="Toggle edit mode"
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
               onClick={handleResetChecklist}
-              className="p-2 rounded-xl bg-[#1D1D22] text-zinc-400 hover:text-[#F4F4F5] transition-colors cursor-pointer"
+              className="p-2 rounded-xl bg-[#22222A] border border-white/[0.08] text-zinc-400 hover:text-[#F4F4F5] transition-colors cursor-pointer"
               title="Reset checks"
-              aria-label={`Reset ${title}`}
+              aria-label="Reset checklist"
             >
               <RotateCcw className="h-3.5 w-3.5" />
             </button>
@@ -191,7 +237,7 @@ function ChecklistCard({
         </div>
 
         {/* Thin Animated Progress Bar */}
-        <div className="h-1 w-full rounded-full bg-[#1D1D22] overflow-hidden">
+        <div className="h-1 w-full rounded-full bg-[#262630] overflow-hidden">
           <div
             className={`h-full rounded-full transition-all duration-300 ${
               allChecked ? 'bg-emerald-500' : 'bg-[#F4F4F5]'
@@ -226,7 +272,7 @@ function ChecklistCard({
               setAddingRule(false);
               setNewRuleText('');
             }}
-            className="p-2 rounded-xl bg-[#1D1D22] text-zinc-400 hover:text-white cursor-pointer"
+            className="p-2 rounded-xl bg-[#22222A] border border-white/[0.08] text-zinc-400 hover:text-white cursor-pointer"
             aria-label="Cancel add rule"
           >
             <X className="h-4 w-4" />
@@ -235,9 +281,9 @@ function ChecklistCard({
       )}
 
       {/* Clean Divider-Separated Checklist Rows */}
-      <div className="flex-1 flex flex-col">
+      <div className="flex flex-col">
         {rules.length === 0 ? (
-          <div className="flex-1 flex items-center justify-center px-5 py-8 text-center text-xs text-zinc-500 border-t border-white/[0.06]">
+          <div className="flex items-center justify-center px-5 py-8 text-center text-xs text-zinc-500 border-t border-white/[0.06]">
             <span>
               No {marketType === 'FUTURE' ? 'Future' : 'Spot'} rules configured yet. Tap{' '}
               <span className="text-zinc-300 font-medium">+ Add</span> to build your checklist.
@@ -305,7 +351,7 @@ function ChecklistCard({
                         type="button"
                         disabled={idx === 0}
                         onClick={() => handleMoveRule(idx, -1)}
-                        className="p-1.5 rounded-lg bg-[#1D1D22] text-zinc-400 hover:text-white disabled:opacity-30 cursor-pointer"
+                        className="p-1.5 rounded-lg bg-[#22222A] border border-white/[0.08] text-zinc-400 hover:text-white disabled:opacity-30 cursor-pointer"
                         aria-label="Move rule up"
                       >
                         <ArrowUp className="h-3.5 w-3.5" />
@@ -314,7 +360,7 @@ function ChecklistCard({
                         type="button"
                         disabled={idx === rules.length - 1}
                         onClick={() => handleMoveRule(idx, 1)}
-                        className="p-1.5 rounded-lg bg-[#1D1D22] text-zinc-400 hover:text-white disabled:opacity-30 cursor-pointer"
+                        className="p-1.5 rounded-lg bg-[#22222A] border border-white/[0.08] text-zinc-400 hover:text-white disabled:opacity-30 cursor-pointer"
                         aria-label="Move rule down"
                       >
                         <ArrowDown className="h-3.5 w-3.5" />
@@ -325,7 +371,7 @@ function ChecklistCard({
                           setEditingRuleId(rule.id);
                           setEditingRuleText(rule.text);
                         }}
-                        className="p-1.5 rounded-lg bg-[#1D1D22] text-zinc-400 hover:text-white cursor-pointer"
+                        className="p-1.5 rounded-lg bg-[#22222A] border border-white/[0.08] text-zinc-400 hover:text-white cursor-pointer"
                         aria-label="Edit rule text"
                       >
                         <Pencil className="h-3.5 w-3.5" />
@@ -333,7 +379,7 @@ function ChecklistCard({
                       <button
                         type="button"
                         onClick={() => handleDeleteRule(rule.id)}
-                        className="p-1.5 rounded-lg bg-[#1D1D22] text-zinc-400 hover:text-rose-400 cursor-pointer"
+                        className="p-1.5 rounded-lg bg-[#22222A] border border-white/[0.08] text-zinc-400 hover:text-rose-400 cursor-pointer"
                         aria-label="Delete rule"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -364,6 +410,572 @@ function ChecklistCard({
   );
 }
 
+interface SystemDisciplineCardProps {
+  trades: Trade[];
+}
+
+function SystemDisciplineCard({ trades }: SystemDisciplineCardProps) {
+  const [hoveredSlot, setHoveredSlot] = useState<number | null>(null);
+
+  const metrics = useMemo(() => {
+    const ordered = trades
+      .filter((tr) => !tr.isDummy)
+      .slice()
+      .sort((a, b) => a.openTimeMillis - b.openTimeMillis || a.tradeNumber - b.tradeNumber);
+
+    const total = ordered.length;
+    const fullCount = ordered.filter((tr) => tr.ruleCheck === 'FULL').length;
+    const score = total > 0 ? (fullCount / total) * 100 : 0;
+
+    let currentStreak = 0;
+    for (let i = ordered.length - 1; i >= 0; i -= 1) {
+      if (ordered[i].ruleCheck === 'FULL') {
+        currentStreak += 1;
+      } else {
+        break;
+      }
+    }
+
+    let bestStreak = 0;
+    let runningStreak = 0;
+    for (const tr of ordered) {
+      if (tr.ruleCheck === 'FULL') {
+        runningStreak += 1;
+        if (runningStreak > bestStreak) bestStreak = runningStreak;
+      } else {
+        runningStreak = 0;
+      }
+    }
+
+    const last15 = ordered.slice(-15);
+    const slots: Array<Trade | null> = Array.from({ length: 15 }, (_, idx) => last15[idx] ?? null);
+
+    return {
+      total,
+      score,
+      currentStreak,
+      bestStreak,
+      slots,
+    };
+  }, [trades]);
+
+  const scoreColorClass =
+    metrics.total === 0
+      ? 'text-zinc-500'
+      : metrics.score >= 80
+      ? 'text-emerald-400'
+      : metrics.score >= 50
+      ? 'text-amber-400'
+      : 'text-rose-400';
+
+  return (
+    <section className="rounded-2xl bg-[#1A1A20] border border-white/[0.11] p-3 h-fit space-y-2.5">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-[#F4F4F5]">System Discipline</h2>
+        <span className="text-[11px] font-medium text-zinc-500">Last 15 trades</span>
+      </div>
+
+      {/* Top 3-Column Compact KPI Strip */}
+      <div className="grid grid-cols-3 gap-2">
+        <div className="rounded-xl bg-[#22222A] border border-white/[0.08] p-2">
+          <div className="text-[10px] text-zinc-400 truncate">Score</div>
+          <div className={`font-num text-base font-bold mt-0.5 leading-tight ${scoreColorClass}`}>
+            {metrics.total > 0 ? `${metrics.score.toFixed(0)}%` : '—'}
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-[#22222A] border border-white/[0.08] p-2">
+          <div className="text-[10px] text-zinc-400 truncate">Current Streak</div>
+          <div className="font-num text-base font-bold text-[#F4F4F5] mt-0.5 leading-tight">
+            🔥 {metrics.currentStreak}
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-[#22222A] border border-white/[0.08] p-2">
+          <div className="text-[10px] text-zinc-400 truncate">Best Streak</div>
+          <div className="font-num text-base font-bold text-[#F4F4F5] mt-0.5 leading-tight">
+            {metrics.bestStreak}
+          </div>
+        </div>
+      </div>
+
+      {/* Sleek 15-Trade GitHub Dot Strip */}
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-1">
+          {metrics.slots.map((trade, idx) => {
+            if (!trade) {
+              return (
+                <div
+                  key={`empty-${idx}`}
+                  className="h-3.5 flex-1 rounded bg-[#262630]"
+                  aria-hidden="true"
+                />
+              );
+            }
+
+            const bgColor =
+              trade.ruleCheck === 'FULL'
+                ? 'bg-[#10B981]'
+                : trade.ruleCheck === 'PARTIAL'
+                ? 'bg-[#F59E0B]'
+                : 'bg-[#F43F5E]';
+
+            const tooltipText = `Trade ${trade.tradeNumber} ${trade.pair} · ${ruleCheckLabel(
+              trade.ruleCheck
+            )} · ${trade.status}`;
+
+            const tooltipAlignClass =
+              idx <= 3
+                ? 'left-0'
+                : idx >= 11
+                ? 'right-0'
+                : 'left-1/2 -translate-x-1/2';
+
+            return (
+              <div
+                key={trade.id}
+                className="relative flex-1"
+                onMouseEnter={() => setHoveredSlot(idx)}
+                onMouseLeave={() => setHoveredSlot((prev) => (prev === idx ? null : prev))}
+              >
+                <button
+                  type="button"
+                  onFocus={() => setHoveredSlot(idx)}
+                  onBlur={() => setHoveredSlot((prev) => (prev === idx ? null : prev))}
+                  title={tooltipText}
+                  aria-label={tooltipText}
+                  className={`block h-3.5 w-full rounded ${bgColor} transition-transform duration-150 hover:scale-y-125 hover:brightness-110 focus:outline-none focus:ring-1 focus:ring-white/60 cursor-pointer`}
+                />
+                {hoveredSlot === idx && (
+                  <div
+                    role="tooltip"
+                    className={`pointer-events-none absolute bottom-full mb-2 z-20 ${tooltipAlignClass} rounded-lg bg-[#09090B] border border-white/[0.12] px-2.5 py-1 text-[11px] font-medium text-[#F4F4F5] whitespace-nowrap shadow-xl flex items-center gap-1.5`}
+                  >
+                    <TradeNumberBadge number={trade.tradeNumber} size="xs" />
+                    <span>
+                      {trade.pair} · {ruleCheckLabel(trade.ruleCheck)} · {trade.status}
+                    </span>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Tiny Legend */}
+        <div className="flex items-center gap-3 flex-wrap text-[10px] text-zinc-500">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#10B981]" />
+            Checked
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" />
+            Some
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#F43F5E]" />
+            Not Checked
+          </span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+interface CostOfBreakingRulesCardProps {
+  trades: Trade[];
+  currency: DisplayCurrency;
+  privacyMode: boolean;
+}
+
+function CostOfBreakingRulesCard({
+  trades,
+  currency,
+  privacyMode,
+}: CostOfBreakingRulesCardProps) {
+  const impact = useMemo(() => {
+    const closed = trades.filter((tr) => !tr.isDummy && tr.status !== 'RUN');
+
+    let followedCount = 0;
+    let followedWins = 0;
+    let followedTotalR = 0;
+    let followedNetPnl = 0;
+
+    let brokeCount = 0;
+    let brokeWins = 0;
+    let brokeTotalR = 0;
+    let brokeNetPnl = 0;
+
+    for (const tr of closed) {
+      if (tr.ruleCheck === 'FULL') {
+        followedCount += 1;
+        if (tr.pnlDollar > 0) followedWins += 1;
+        followedTotalR += tr.pnlRMultiple;
+        followedNetPnl += tr.pnlDollar;
+      } else if (tr.ruleCheck === 'PARTIAL' || tr.ruleCheck === 'NOT_CHECKED') {
+        brokeCount += 1;
+        if (tr.pnlDollar > 0) brokeWins += 1;
+        brokeTotalR += tr.pnlRMultiple;
+        brokeNetPnl += tr.pnlDollar;
+      }
+    }
+
+    const followedWinRate = followedCount > 0 ? (followedWins / followedCount) * 100 : 0;
+    const followedAvgR = followedCount > 0 ? followedTotalR / followedCount : 0;
+    const brokeWinRate = brokeCount > 0 ? (brokeWins / brokeCount) * 100 : 0;
+    const brokeAvgR = brokeCount > 0 ? brokeTotalR / brokeCount : 0;
+
+    return {
+      followed: {
+        count: followedCount,
+        winRate: followedWinRate,
+        avgR: followedAvgR,
+        netPnlDollar: followedNetPnl,
+      },
+      broke: {
+        count: brokeCount,
+        winRate: brokeWinRate,
+        avgR: brokeAvgR,
+        netPnlDollar: brokeNetPnl,
+      },
+    };
+  }, [trades]);
+
+  const { followed, broke } = impact;
+  const wrGap = followed.winRate - broke.winRate;
+
+  return (
+    <section className="rounded-2xl bg-[#1A1A20] border border-white/[0.11] p-3 h-fit space-y-2">
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-zinc-100">Cost of Breaking Rules</h2>
+        <span className="text-[11px] text-zinc-500">Followed vs. Broke</span>
+      </div>
+
+      {/* 2-Column Compact Side-by-Side Comparison */}
+      <div className="grid grid-cols-2 gap-2">
+        {/* Left Tile — Followed (Checked) */}
+        <div className="rounded-xl bg-[#22222A] p-2.5 border border-emerald-500/25 min-w-0">
+          <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#10B981] shrink-0" />
+            <span className="truncate">Followed Rules</span>
+          </div>
+          <div
+            className={`font-num text-base font-bold mt-1 leading-tight truncate ${
+              followed.netPnlDollar < 0 ? 'text-[#F43F5E]' : 'text-[#10B981]'
+            }`}
+          >
+            {formatMoney(followed.netPnlDollar, currency, privacyMode, { signed: true })}
+          </div>
+          <div className="font-num text-[11px] text-zinc-300 mt-0.5 truncate">
+            {followed.winRate.toFixed(0)}% WR · {followed.avgR >= 0 ? '+' : ''}
+            {followed.avgR.toFixed(2)}R
+          </div>
+          <div className="font-num text-[10px] text-zinc-500">
+            {followed.count} {followed.count === 1 ? 'trade' : 'trades'}
+          </div>
+        </div>
+
+        {/* Right Tile — Broke (Some / Not) */}
+        <div className="rounded-xl bg-[#22222A] p-2.5 border border-rose-500/25 min-w-0">
+          <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#F43F5E] shrink-0" />
+            <span className="truncate">Broke Rules</span>
+          </div>
+          <div
+            className={`font-num text-base font-bold mt-1 leading-tight truncate ${
+              broke.netPnlDollar > 0 ? 'text-[#10B981]' : 'text-[#F43F5E]'
+            }`}
+          >
+            {formatMoney(broke.netPnlDollar, currency, privacyMode, { signed: true })}
+          </div>
+          <div className="font-num text-[11px] text-zinc-300 mt-0.5 truncate">
+            {broke.winRate.toFixed(0)}% WR · {broke.avgR >= 0 ? '+' : ''}
+            {broke.avgR.toFixed(2)}R
+          </div>
+          <div className="font-num text-[10px] text-zinc-500">
+            {broke.count} {broke.count === 1 ? 'trade' : 'trades'}
+          </div>
+        </div>
+      </div>
+
+      {/* Compact Bottom 1-Line Insight Strip */}
+      <div
+        className={`rounded-xl bg-[#131318] border border-white/[0.06] py-1.5 px-2.5 text-[11px] leading-snug ${
+          broke.count === 0
+            ? 'text-emerald-400'
+            : broke.netPnlDollar < 0
+            ? 'text-rose-400'
+            : 'text-zinc-300'
+        }`}
+      >
+        {broke.count === 0
+          ? '100% rule compliance so far — keep protecting your edge.'
+          : broke.netPnlDollar < 0
+          ? `Breaking rules has cost you ${formatMoney(
+              Math.abs(broke.netPnlDollar),
+              currency,
+              privacyMode
+            )} (${wrGap.toFixed(0)}% WR gap).`
+          : `Followed WR ${followed.winRate.toFixed(0)}% vs. Broke WR ${broke.winRate.toFixed(0)}%.`}
+      </div>
+    </section>
+  );
+}
+
+type UtcSessionKey = 'Asia' | 'London' | 'New York' | 'Late / Off-Session';
+
+function getUtcSessionKey(timestampMillis: number): UtcSessionKey {
+  const utcHour = new Date(timestampMillis).getUTCHours();
+  if (utcHour >= 0 && utcHour < 8) return 'Asia';
+  if (utcHour >= 8 && utcHour < 13) return 'London';
+  if (utcHour >= 13 && utcHour < 21) return 'New York';
+  return 'Late / Off-Session';
+}
+
+function getSessionDisplayName(session: UtcSessionKey): string {
+  if (session === 'Late / Off-Session') return 'Late / Off-Session';
+  return `${session} Session`;
+}
+
+function formatCompactSessionClock(timestampMillis: number, tz: SessionTimezone): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (tz === 'UTC') {
+    const d = new Date(timestampMillis);
+    return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+  }
+  if (tz === 'WIB') {
+    const wib = new Date(timestampMillis + 7 * 3_600_000);
+    return `${pad(wib.getUTCHours())}:${pad(wib.getUTCMinutes())}`;
+  }
+  const local = new Date(timestampMillis);
+  return `${pad(local.getHours())}:${pad(local.getMinutes())}`;
+}
+
+interface LiveSessionEdgeCardProps {
+  trades: Trade[];
+  sessionTimezone: SessionTimezone;
+  currency: DisplayCurrency;
+  privacyMode: boolean;
+}
+
+function LiveSessionEdgeCard({
+  trades,
+  sessionTimezone,
+  currency,
+  privacyMode,
+}: LiveSessionEdgeCardProps) {
+  const [nowMillis, setNowMillis] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMillis(Date.now());
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const activeSession = getUtcSessionKey(nowMillis);
+  const clockHHMM = formatCompactSessionClock(nowMillis, sessionTimezone);
+
+  const stats = useMemo(() => {
+    const matching = trades.filter(
+      (tr) =>
+        !tr.isDummy &&
+        tr.status !== 'RUN' &&
+        getUtcSessionKey(tr.openTimeMillis) === activeSession
+    );
+    const sessionTrades = matching.length;
+    const wins = matching.filter((tr) => tr.pnlDollar > 0).length;
+    const sessionWinRate = sessionTrades > 0 ? (wins / sessionTrades) * 100 : 0;
+    const sessionNetPnl = matching.reduce((sum, tr) => sum + tr.pnlDollar, 0);
+
+    return {
+      sessionTrades,
+      sessionWinRate,
+      sessionNetPnl,
+    };
+  }, [trades, activeSession]);
+
+  const edgeBadge =
+    stats.sessionTrades >= 3 && stats.sessionWinRate >= 55
+      ? {
+          label: 'Strong Edge',
+          className: 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/20',
+        }
+      : stats.sessionTrades >= 3 && stats.sessionWinRate < 40
+      ? {
+          label: 'Caution',
+          className: 'bg-rose-500/15 text-rose-400 border border-rose-500/20',
+        }
+      : {
+          label: 'Active',
+          className: 'bg-[#22222A] text-zinc-300 border border-white/[0.08]',
+        };
+
+  return (
+    <section className="rounded-2xl bg-[#1A1A20] border border-white/[0.11] p-3 h-full flex flex-col justify-between gap-2">
+      {/* Top Line */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+          </span>
+          <span
+            className="font-num text-[10px] font-semibold uppercase tracking-wider text-zinc-400 whitespace-nowrap"
+            title={`Timezone: ${sessionTimezone}`}
+          >
+            LIVE · {clockHHMM}
+          </span>
+        </div>
+
+        <span
+          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0 ${edgeBadge.className}`}
+        >
+          {edgeBadge.label}
+        </span>
+      </div>
+
+      {/* Bottom Line */}
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+        <h2 className="text-sm font-semibold text-[#F4F4F5] truncate">
+          {getSessionDisplayName(activeSession)}
+        </h2>
+
+        {stats.sessionTrades > 0 ? (
+          <div className="font-num text-xs text-zinc-300 flex items-center gap-1 whitespace-nowrap">
+            <span>{stats.sessionWinRate.toFixed(0)}% WR</span>
+            <span className="text-zinc-600">·</span>
+            <span
+              className={`font-semibold ${
+                stats.sessionNetPnl > 0
+                  ? 'text-emerald-400'
+                  : stats.sessionNetPnl < 0
+                  ? 'text-rose-400'
+                  : 'text-zinc-300'
+              }`}
+            >
+              {formatMoney(stats.sessionNetPnl, currency, privacyMode, { signed: true })}
+            </span>
+          </div>
+        ) : (
+          <span className="text-[11px] text-zinc-500">No closed trades yet</span>
+        )}
+      </div>
+    </section>
+  );
+}
+
+type MindsetOption = 'Calm' | 'Tired' | 'FOMO' | 'Tilted';
+
+const MINDSET_OPTIONS: MindsetOption[] = ['Calm', 'Tired', 'FOMO', 'Tilted'];
+
+function getTodayDateKey(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getMindsetStorageKey(dateKey: string): string {
+  return `journal_pre_session_mindset_${dateKey}`;
+}
+
+function PreSessionMindsetCard() {
+  const todayKey = useMemo(() => getTodayDateKey(), []);
+  const [mindset, setMindset] = useState<MindsetOption | null>(() => {
+    try {
+      const saved = window.localStorage.getItem(getMindsetStorageKey(todayKey));
+      if (saved === 'Calm' || saved === 'Tired' || saved === 'FOMO' || saved === 'Tilted') {
+        return saved;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return null;
+  });
+
+  const handleSelect = (option: MindsetOption) => {
+    const next = mindset === option ? null : option;
+    setMindset(next);
+    try {
+      const key = getMindsetStorageKey(todayKey);
+      if (next) {
+        window.localStorage.setItem(key, next);
+      } else {
+        window.localStorage.removeItem(key);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const statusMeta =
+    mindset === 'Calm'
+      ? { label: 'Ready', className: 'text-emerald-400' }
+      : mindset === 'Tired'
+      ? { label: 'Reduce Risk', className: 'text-amber-400' }
+      : mindset === 'FOMO' || mindset === 'Tilted'
+      ? { label: 'Do Not Trade', className: 'text-rose-400' }
+      : { label: 'Check in', className: 'text-zinc-500' };
+
+  return (
+    <section className="rounded-2xl bg-[#1A1A20] border border-white/[0.11] p-3 h-full flex flex-col justify-between gap-2">
+      {/* Top Line */}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+          MINDSET
+        </span>
+        <span className={`text-[10px] font-semibold whitespace-nowrap ${statusMeta.className}`}>
+          {statusMeta.label}
+        </span>
+      </div>
+
+      {/* 4 Compact 1-Tap Pill Buttons in ONE Row */}
+      <div className="grid grid-cols-4 gap-1.5">
+        {MINDSET_OPTIONS.map((option) => {
+          const isActive = mindset === option;
+          const activeStyle =
+            option === 'Calm'
+              ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+              : option === 'Tired'
+              ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
+              : 'bg-rose-500/20 text-rose-400 border-rose-500/40';
+
+          return (
+            <button
+              key={option}
+              type="button"
+              onClick={() => handleSelect(option)}
+              className={`py-1 px-1 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer truncate ${
+                isActive
+                  ? activeStyle
+                  : 'bg-[#22222A] text-zinc-400 border-white/[0.08] hover:text-zinc-200'
+              }`}
+            >
+              {option}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Crisp 1-Line Contextual Warning */}
+      {(mindset === 'FOMO' || mindset === 'Tilted') && (
+        <div className="text-[11px] text-rose-400 leading-tight">
+          Pause 30m — step away from charts before entering.
+        </div>
+      )}
+      {mindset === 'Tired' && (
+        <div className="text-[11px] text-amber-400 leading-tight">
+          Half risk or skip low-conviction setups.
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function RulesTab({
   data,
   riskStatus,
@@ -374,7 +986,7 @@ export function RulesTab({
 }: RulesTabProps) {
   const lang = data.settings.appLanguage;
   const [protocolOpen, setProtocolOpen] = useState(false);
-  const [mobileChecklistMarket, setMobileChecklistMarket] = useState<MarketType>('FUTURE');
+  const [checklistMarket, setChecklistMarket] = useState<MarketType>('FUTURE');
 
   const futureRules = useMemo(
     () =>
@@ -392,6 +1004,10 @@ export function RulesTab({
     [data.rules]
   );
 
+  const activeChecklistRules = checklistMarket === 'FUTURE' ? futureRules : spotRules;
+  const activeChecklistBreaches =
+    checklistMarket === 'FUTURE' ? riskStatus.futureBreaches : riskStatus.spotBreaches;
+
   const activeBreaches = riskStatus.futureBreaches;
   const dailyBreached = activeBreaches.some(
     (b) => b.code === 'DAILY_LOSS' || b.code === 'DAILY_PROFIT'
@@ -403,15 +1019,15 @@ export function RulesTab({
   const tradesTodayBreached = activeBreaches.some((b) => b.code === 'MAX_TRADES_TODAY');
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Collapsible DISCIPLINE PROTOCOL Banner */}
-      <div className="bento-card overflow-hidden">
+      <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] overflow-hidden">
         <button
           type="button"
           onClick={() => setProtocolOpen((v) => !v)}
-          className="w-full flex items-center justify-between gap-3 px-5 py-3.5 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
+          className="w-full flex items-center justify-between gap-3 px-4 py-2.5 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
         >
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <ShieldCheck className="h-4 w-4 text-zinc-400 shrink-0" />
             <span className="text-xs font-semibold tracking-[0.12em] text-zinc-300 truncate">
               {t(lang, 'disciplineProtocol')}
@@ -425,7 +1041,7 @@ export function RulesTab({
         </button>
 
         {protocolOpen && (
-          <div className="px-5 pb-4 pt-1 border-t border-white/[0.06] space-y-2 text-xs text-zinc-400 leading-relaxed">
+          <div className="px-4 pb-3 pt-1.5 border-t border-white/[0.06] space-y-1.5 text-xs text-zinc-400 leading-relaxed">
             <p>1. Capital preservation precedes every setup. Never override a breached Risk Limit.</p>
             <p>2. Every entry requires pre-defined invalidation, position sizing, and checklist verification.</p>
             <p>3. Accept outcomes neutrally; grade the process, not the PnL of a single trade.</p>
@@ -434,15 +1050,15 @@ export function RulesTab({
       </div>
 
       {/* Risk Limit Section */}
-      <section className="space-y-3">
-        <div className="flex items-center gap-2.5 px-1">
-          <h2 className="text-base font-semibold text-[#F4F4F5]">{t(lang, 'riskLimit')}</h2>
+      <section className="space-y-2">
+        <div className="flex items-center gap-2 px-1">
+          <h2 className="text-sm font-semibold text-[#F4F4F5]">{t(lang, 'riskLimit')}</h2>
           {activeBreaches.length === 0 ? (
-            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-num text-[11px] font-semibold">
+            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-num text-[10px] font-semibold">
               {t(lang, 'safe')}
             </span>
           ) : (
-            <span className="px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400 font-num text-[11px] font-semibold">
+            <span className="px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-400 font-num text-[10px] font-semibold">
               {activeBreaches.length} {t(lang, 'alert')}
             </span>
           )}
@@ -450,34 +1066,34 @@ export function RulesTab({
 
         {/* Live Consecutive-Loss Cool-Down Timer */}
         {riskStatus.cooldownRemainingMs > 0 && (
-          <div className="bento-card p-4 border-amber-500/25 bg-amber-500/[0.05] flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-400">
+          <div className="bento-card p-3 border-amber-500/25 bg-amber-500/[0.05] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
                 <Clock className="h-4 w-4" />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-semibold text-amber-300">
+                <div className="text-xs font-semibold text-amber-300">
                   Loss Cool-Down Active ({riskStatus.consecutiveLosses} consecutive losses)
                 </div>
-                <div className="text-xs text-zinc-400 mt-0.5">
+                <div className="text-[11px] text-zinc-400">
                   Mandatory pause before next entry to prevent tilt trading.
                 </div>
               </div>
             </div>
-            <div className="font-num text-lg font-bold text-amber-400 shrink-0">
+            <div className="font-num text-base font-bold text-amber-400 shrink-0">
               {formatCountdown(riskStatus.cooldownRemainingMs)}
             </div>
           </div>
         )}
 
-        {/* 4-Column Desktop / 2x2 Mobile Bento Tiles (clickable -> Settings -> Risk Limit) */}
+        {/* 4-Column Desktop / 2x2 Mobile Compact Bento Tiles (clickable -> Settings -> Risk Limit) */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           {/* Daily PnL */}
           <button
             type="button"
             onClick={onOpenRiskLimitSettings}
-            className={`bento-card p-3.5 text-left hover:bg-[#18181C] transition-colors cursor-pointer ${
-              dailyBreached ? 'border-rose-500/35' : ''
+            className={`rounded-3xl bg-[#1A1A20] border p-3 text-left hover:bg-[#202028] transition-colors cursor-pointer ${
+              dailyBreached ? 'border-rose-500/40' : 'border-white/[0.11]'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -487,7 +1103,7 @@ export function RulesTab({
               </span>
             </div>
             <div
-              className={`font-num text-xl font-bold mt-1.5 ${
+              className={`font-num text-lg font-bold mt-1 leading-tight ${
                 riskStatus.dailyPnlPct > 0
                   ? 'text-emerald-400'
                   : riskStatus.dailyPnlPct < 0
@@ -497,7 +1113,7 @@ export function RulesTab({
             >
               {formatPercent(riskStatus.dailyPnlPct)}
             </div>
-            <div className="font-num text-xs text-zinc-500 mt-0.5">
+            <div className="font-num text-[11px] text-zinc-500 mt-0.5">
               {formatMoney(riskStatus.dailyPnlDollar, data.settings.displayCurrency, privacyMode, {
                 signed: true,
               })}
@@ -508,8 +1124,8 @@ export function RulesTab({
           <button
             type="button"
             onClick={onOpenRiskLimitSettings}
-            className={`bento-card p-3.5 text-left hover:bg-[#18181C] transition-colors cursor-pointer ${
-              weeklyBreached ? 'border-rose-500/35' : ''
+            className={`rounded-3xl bg-[#1A1A20] border p-3 text-left hover:bg-[#202028] transition-colors cursor-pointer ${
+              weeklyBreached ? 'border-rose-500/40' : 'border-white/[0.11]'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -519,7 +1135,7 @@ export function RulesTab({
               </span>
             </div>
             <div
-              className={`font-num text-xl font-bold mt-1.5 ${
+              className={`font-num text-lg font-bold mt-1 leading-tight ${
                 riskStatus.weeklyPnlPct > 0
                   ? 'text-emerald-400'
                   : riskStatus.weeklyPnlPct < 0
@@ -529,7 +1145,7 @@ export function RulesTab({
             >
               {formatPercent(riskStatus.weeklyPnlPct)}
             </div>
-            <div className="font-num text-xs text-zinc-500 mt-0.5">
+            <div className="font-num text-[11px] text-zinc-500 mt-0.5">
               {formatMoney(riskStatus.weeklyPnlDollar, data.settings.displayCurrency, privacyMode, {
                 signed: true,
               })}
@@ -540,8 +1156,8 @@ export function RulesTab({
           <button
             type="button"
             onClick={onOpenRiskLimitSettings}
-            className={`bento-card p-3.5 text-left hover:bg-[#18181C] transition-colors cursor-pointer ${
-              futuresBreached ? 'border-rose-500/35' : ''
+            className={`rounded-3xl bg-[#1A1A20] border p-3 text-left hover:bg-[#202028] transition-colors cursor-pointer ${
+              futuresBreached ? 'border-rose-500/40' : 'border-white/[0.11]'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -551,16 +1167,16 @@ export function RulesTab({
               </span>
             </div>
             <div
-              className={`font-num text-xl font-bold mt-1.5 ${
+              className={`font-num text-lg font-bold mt-1 leading-tight ${
                 futuresBreached ? 'text-rose-400' : 'text-[#F4F4F5]'
               }`}
             >
               {riskStatus.activeFuturesCount}{' '}
-              <span className="text-sm font-normal text-zinc-500">
+              <span className="text-xs font-normal text-zinc-500">
                 / {data.settings.maxActiveFutures}
               </span>
             </div>
-            <div className="mt-2 h-1 w-full rounded-full bg-[#1D1D22] overflow-hidden">
+            <div className="mt-1.5 h-1 w-full rounded-full bg-[#262630] overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all ${
                   futuresBreached ? 'bg-rose-500' : 'bg-[#F4F4F5]'
@@ -581,8 +1197,8 @@ export function RulesTab({
           <button
             type="button"
             onClick={onOpenRiskLimitSettings}
-            className={`bento-card p-3.5 text-left hover:bg-[#18181C] transition-colors cursor-pointer ${
-              tradesTodayBreached ? 'border-rose-500/35' : ''
+            className={`rounded-3xl bg-[#1A1A20] border p-3 text-left hover:bg-[#202028] transition-colors cursor-pointer ${
+              tradesTodayBreached ? 'border-rose-500/40' : 'border-white/[0.11]'
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -592,16 +1208,16 @@ export function RulesTab({
               </span>
             </div>
             <div
-              className={`font-num text-xl font-bold mt-1.5 ${
+              className={`font-num text-lg font-bold mt-1 leading-tight ${
                 tradesTodayBreached ? 'text-rose-400' : 'text-[#F4F4F5]'
               }`}
             >
               {riskStatus.tradesTodayCount}{' '}
-              <span className="text-sm font-normal text-zinc-500">
+              <span className="text-xs font-normal text-zinc-500">
                 / {data.settings.maxTradesPerDay}
               </span>
             </div>
-            <div className="mt-2 h-1 w-full rounded-full bg-[#1D1D22] overflow-hidden">
+            <div className="mt-1.5 h-1 w-full rounded-full bg-[#262630] overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all ${
                   tradesTodayBreached ? 'bg-rose-500' : 'bg-[#F4F4F5]'
@@ -620,72 +1236,39 @@ export function RulesTab({
         </div>
       </section>
 
-      {/* Pre-Trade Checklists: Mobile Compact Toggle + Side-by-Side Equal-Height Desktop Bento Cards */}
-      <div className="space-y-3">
-        {/* Compact Future | Spot toggle strictly for mobile (< lg) */}
-        <div className="lg:hidden flex items-center justify-between gap-2 px-1">
-          <h2 className="text-base font-semibold text-[#F4F4F5]">
-            {t(lang, 'preTradeChecklist')}
-          </h2>
-          <div className="inline-flex rounded-full bg-[#1D1D22] p-1">
-            <button
-              type="button"
-              onClick={() => setMobileChecklistMarket('FUTURE')}
-              className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                mobileChecklistMarket === 'FUTURE'
-                  ? 'bg-[#F4F4F5] text-[#09090B]'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {t(lang, 'future')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileChecklistMarket('SPOT')}
-              className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
-                mobileChecklistMarket === 'SPOT'
-                  ? 'bg-[#F4F4F5] text-[#09090B]'
-                  : 'text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              {t(lang, 'spot')}
-            </button>
-          </div>
+      {/* Flexible Row Layout: Auto-Fit Pre-Trade Checklist (left) + Compact Right Column */}
+      <div className="flex flex-col lg:flex-row lg:items-start gap-3">
+        <div className="w-full lg:w-fit lg:min-w-[340px] lg:max-w-[58%] shrink-0 h-fit">
+          <UnifiedChecklistCard
+            marketType={checklistMarket}
+            onChangeMarketType={setChecklistMarket}
+            rules={activeChecklistRules}
+            breaches={activeChecklistBreaches}
+            lang={lang}
+            onUpdateData={onUpdateData}
+            onLogTradeFromChecklist={onLogTradeFromChecklist}
+          />
         </div>
 
-        {/* Two independent equal-height Bento cards side by side on desktop (lg:grid-cols-2) */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
-          <div
-            className={
-              mobileChecklistMarket === 'FUTURE' ? 'flex flex-col' : 'hidden lg:flex lg:flex-col'
-            }
-          >
-            <ChecklistCard
-              marketType="FUTURE"
-              title="Future Checklist"
-              rules={futureRules}
-              breaches={riskStatus.futureBreaches}
-              lang={lang}
-              onUpdateData={onUpdateData}
-              onLogTradeFromChecklist={onLogTradeFromChecklist}
+        <div className="flex-1 min-w-0 flex flex-col gap-3">
+          {/* Row 1: Compact Live Session + Pre-Session Mindset (1-Tap) */}
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
+            <LiveSessionEdgeCard
+              trades={data.trades}
+              sessionTimezone={data.settings.sessionTimezone}
+              currency={data.settings.displayCurrency}
+              privacyMode={privacyMode}
             />
+            <PreSessionMindsetCard />
           </div>
 
-          <div
-            className={
-              mobileChecklistMarket === 'SPOT' ? 'flex flex-col' : 'hidden lg:flex lg:flex-col'
-            }
-          >
-            <ChecklistCard
-              marketType="SPOT"
-              title="Spot Checklist"
-              rules={spotRules}
-              breaches={riskStatus.spotBreaches}
-              lang={lang}
-              onUpdateData={onUpdateData}
-              onLogTradeFromChecklist={onLogTradeFromChecklist}
-            />
-          </div>
+          <SystemDisciplineCard trades={data.trades} />
+
+          <CostOfBreakingRulesCard
+            trades={data.trades}
+            currency={data.settings.displayCurrency}
+            privacyMode={privacyMode}
+          />
         </div>
       </div>
     </div>

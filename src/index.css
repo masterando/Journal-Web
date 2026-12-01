@@ -5,12 +5,25 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+@property --sb-alpha {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+
 @layer base {
   html {
     background-color: #09090B;
     color: #F4F4F5;
     font-family: var(--font-sans);
     color-scheme: dark;
+    --sb-alpha: 0;
+    transition: --sb-alpha 450ms ease-out;
+  }
+
+  html[data-sb-active="true"],
+  body[data-sb-active="true"] {
+    --sb-alpha: 0.26;
   }
 
   @media (min-width: 768px) {
@@ -23,22 +36,78 @@
     background-color: #09090B;
     color: #F4F4F5;
     overflow-x: hidden;
+    --sb-alpha: 0;
+    transition: --sb-alpha 450ms ease-out;
   }
+}
 
-  /* Custom sleek obsidian scrollbars */
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  ::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.12);
-    border-radius: 9999px;
-  }
-  ::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.22);
+/* Global trackless, buttonless floating pill scrollbars (Chromium / Webkit) */
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+  background: transparent;
+}
+
+html::-webkit-scrollbar-button,
+html::-webkit-scrollbar-button:start:decrement,
+html::-webkit-scrollbar-button:end:increment,
+body::-webkit-scrollbar-button,
+body::-webkit-scrollbar-button:start:decrement,
+body::-webkit-scrollbar-button:end:increment,
+*::-webkit-scrollbar-button,
+*::-webkit-scrollbar-button:start:decrement,
+*::-webkit-scrollbar-button:end:increment {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+html::-webkit-scrollbar-track,
+html::-webkit-scrollbar-track-piece,
+html::-webkit-scrollbar-corner,
+body::-webkit-scrollbar-track,
+body::-webkit-scrollbar-track-piece,
+body::-webkit-scrollbar-corner,
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-track-piece,
+*::-webkit-scrollbar-corner {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+html::-webkit-scrollbar-thumb,
+body::-webkit-scrollbar-thumb,
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, var(--sb-alpha));
+  border-radius: 9999px;
+  border: none;
+}
+
+html::-webkit-scrollbar-thumb:hover,
+body::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(255, 255, 255, 0.42);
+}
+
+.obsidian-scroll {
+  --sb-alpha: 0;
+  transition: --sb-alpha 450ms ease-out;
+}
+
+.obsidian-scroll[data-sb-active="true"] {
+  --sb-alpha: 0.26;
+}
+
+/* Firefox-only fallback — never applied in Chromium so ::-webkit-scrollbar-* stays active */
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  body,
+  .obsidian-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, var(--sb-alpha)) transparent;
   }
 }
 

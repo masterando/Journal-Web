@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -20,6 +21,8 @@ import {
 import { formatMoney, formatPercent, formatR, formatShortDate } from '../utils/format';
 import { formatRuleCheckLabel, t } from '../utils/i18n';
 import { AiCoachModal } from './AiCoachModal';
+import { ObsidianSelect } from './ObsidianSelect';
+import { TradeNumberBadge } from './TradeNumberBadge';
 
 interface RecapTabProps {
   data: JournalDataV9;
@@ -32,6 +35,13 @@ type DateRangeFilter = 'ALL' | '7D' | '30D' | '90D' | 'YTD';
 
 const DONUT_COLORS = ['#F4F4F5', '#10B981', '#F59E0B', '#38BDF8', '#A78BFA', '#F43F5E', '#71717A'];
 const SESSION_ORDER: TradingSessionName[] = ['Asia', 'London', 'New York', 'Late / Off-Session'];
+const BENTO_EASE = [0.22, 1, 0.36, 1] as const;
+
+const bentoMotion = (delay = 0) => ({
+  initial: { opacity: 0, y: 12 },
+  animate: { opacity: 1, y: 0 },
+  transition: { duration: 0.3, delay, ease: BENTO_EASE },
+});
 
 export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabProps) {
   const lang = data.settings.appLanguage;
@@ -44,7 +54,12 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
   const [dateFilter, setDateFilter] = useState<DateRangeFilter>('ALL');
   const [tagFilter, setTagFilter] = useState('ALL');
 
+  const [curveMode, setCurveMode] = useState<'EQUITY' | 'DRAWDOWN'>('EQUITY');
   const [hoverPointIdx, setHoverPointIdx] = useState<number | null>(null);
+  const [analyticsChartMode, setAnalyticsChartMode] = useState<'MONTHLY' | 'R_DIST' | 'MFE'>('MONTHLY');
+  const [hoverRBucketIdx, setHoverRBucketIdx] = useState<number | null>(null);
+  const [hoverMfeIdx, setHoverMfeIdx] = useState<number | null>(null);
+  const [sessionCardMode, setSessionCardMode] = useState<'SESSION' | 'DAY'>('SESSION');
   const [focusedPair, setFocusedPair] = useState<string | null>(null);
   const [psychMode, setPsychMode] = useState<'RULE' | 'EMOTION'>('RULE');
   const [aiCoachOpen, setAiCoachOpen] = useState(false);
@@ -164,12 +179,13 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
     const totalFees = filteredTrades.reduce((s, t) => s + t.feeDollar, 0);
 
     // Balance curve + Max Drawdown + Best Win Streak
-    type CurveEvent = { time: number; delta: number; label: string };
+    type CurveEvent = { time: number; delta: number; label: string; tradeNumber?: number };
     const events: CurveEvent[] = [
       ...closedTrades.map((tr) => ({
         time: tr.closeTimeMillis ?? tr.openTimeMillis,
         delta: tr.pnlDollar,
-        label: `#${tr.tradeNumber} ${tr.pair}`,
+        label: tr.pair,
+        tradeNumber: tr.tradeNumber,
       })),
       ...filteredCapTxs.map((tx) => ({
         time: tx.timestamp,
@@ -178,7 +194,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
       })),
     ].sort((a, b) => a.time - b.time);
 
-    const curvePoints: { time: number; balance: number; label: string }[] = [
+    const curvePoints: { time: number; balance: number; label: string; tradeNumber?: number }[] = [
       {
         time: events[0] ? events[0].time - 86_400_000 : Date.now(),
         balance: startingBalance,
@@ -192,7 +208,12 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
 
     for (const ev of events) {
       runningBal += ev.delta;
-      curvePoints.push({ time: ev.time, balance: runningBal, label: ev.label });
+      curvePoints.push({
+        time: ev.time,
+        balance: runningBal,
+        label: ev.label,
+        tradeNumber: ev.tradeNumber,
+      });
       if (runningBal > peak) peak = runningBal;
       if (peak > 0) {
         const dd = ((peak - runningBal) / peak) * 100;
@@ -311,6 +332,143 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
     return { monthlyBars, strategies, tags, pairs, sessions };
   }, [closedTrades, data.settings.sessionTimezone]);
 
+  // R-Multiple Distribution (6 trader buckets from filtered closed trades)
+  const rDistribution = useMemo(() => {
+    const defs = [
+      { key: 'lt_neg1', label: '< -1R', color: '#E11D48' },
+      { key: 'neg1', label: '-1R', color: '#F43F5E' },
+      { key: 'be', label: 'BE', color: '#71717A' },
+      { key: 'pos1_2', label: '+1–2R', color: '#34D399' },
+      { key: 'pos2_3', label: '+2–3R', color: '#10B981' },
+      { key: 'gt_pos3', label: '> +3R', color: '#2DD4BF' },
+    ];
+
+    const counts = [0, 0, 0, 0, 0, 0];
+    const pnls = [0, 0, 0, 0, 0, 0];
+    let totalR = 0;
+
+    for (const tr of closedTrades) {
+      const r = Number.isFinite(tr.pnlRMultiple) ? tr.pnlRMultiple : 0;
+      totalR += r;
+      let idx: number;
+      if (r < -1.15) idx = 0;
+      else if (r <= -0.25) idx = 1;
+      else if (r < 0.25) idx = 2;
+      else if (r < 2.0) idx = 3;
+      else if (r < 3.0) idx = 4;
+      else idx = 5;
+      counts[idx] += 1;
+      pnls[idx] += tr.pnlDollar;
+    }
+
+    const totalClosed = closedTrades.length;
+    const buckets = defs.map((d, i) => ({
+      ...d,
+      count: counts[i],
+      percentOfTotal: totalClosed > 0 ? (counts[i] / totalClosed) * 100 : 0,
+      netPnlDollar: pnls[i],
+    }));
+
+    const avgR = totalClosed > 0 ? totalR / totalClosed : 0;
+    const maxCount = Math.max(1, ...counts);
+
+    return { buckets, avgR, maxCount, totalClosed };
+  }, [closedTrades]);
+
+  // Trade Efficiency: Peak MFE vs. Final PnL (up to 12 most recent closed trades with MTM updates)
+  const mfeEfficiency = useMemo(() => {
+    const mtmByTrade = new Map<string, number[]>();
+    for (const m of data.mtmUpdates) {
+      const list = mtmByTrade.get(m.tradeId);
+      if (list) list.push(m.unrealizedPnlR);
+      else mtmByTrade.set(m.tradeId, [m.unrealizedPnlR]);
+    }
+
+    const withMtm = closedTrades.filter((tr) => (mtmByTrade.get(tr.id)?.length ?? 0) > 0);
+    const recent = withMtm.slice(-12);
+
+    const items = recent.map((tr) => {
+      const mtmRs = mtmByTrade.get(tr.id) ?? [];
+      const shortPair = tr.pair.replace(/[/-]?USDT\.?P?$/i, '');
+      const peakMfeR = Math.max(0, ...mtmRs, tr.pnlRMultiple);
+      const finalR = tr.pnlRMultiple;
+      const capturePct =
+        peakMfeR > 0 ? Math.max(0, Math.min(100, (finalR / peakMfeR) * 100)) : 0;
+      const leftOnTableR = Math.max(0, peakMfeR - Math.max(0, finalR));
+
+      return {
+        id: tr.id,
+        tradeNumber: tr.tradeNumber,
+        pairLabel: shortPair,
+        peakMfeR,
+        finalR,
+        capturePct,
+        leftOnTableR,
+        status: tr.status,
+      };
+    });
+
+    const positivePeakItems = items.filter((it) => it.peakMfeR > 0);
+    const avgCapturePct =
+      positivePeakItems.length > 0
+        ? positivePeakItems.reduce((s, it) => s + it.capturePct, 0) / positivePeakItems.length
+        : 0;
+
+    const maxPosR = Math.max(1, ...items.map((it) => Math.max(it.peakMfeR, it.finalR, 0)));
+    const minNegR = Math.min(0, ...items.map((it) => it.finalR));
+
+    return { items, avgCapturePct, hasCapturable: positivePeakItems.length > 0, maxPosR, minNegR };
+  }, [closedTrades, data.mtmUpdates]);
+
+  // Day-of-Week Performance (Mon–Sun) from filtered closed trades respecting sessionTimezone
+  const weekdayPerformance = useMemo(() => {
+    const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const;
+    const tz = data.settings.sessionTimezone;
+    const rows = labels.map((dayLabel) => ({
+      dayLabel,
+      isWeekend: dayLabel === 'Sat' || dayLabel === 'Sun',
+      tradeCount: 0,
+      wins: 0,
+      winRatePercent: 0,
+      netPnlDollar: 0,
+      totalR: 0,
+    }));
+
+    for (const tr of closedTrades) {
+      const ts = tr.openTimeMillis;
+      let jsDay: number;
+      if (tz === 'UTC') {
+        jsDay = new Date(ts).getUTCDay();
+      } else if (tz === 'WIB') {
+        jsDay = new Date(ts + 7 * 3_600_000).getUTCDay();
+      } else {
+        jsDay = new Date(ts).getDay();
+      }
+      // Map JS getDay (0=Sun..6=Sat) -> Monday-first index (0=Mon..6=Sun)
+      const idx = (jsDay + 6) % 7;
+      const row = rows[idx];
+      row.tradeCount += 1;
+      if (tr.pnlDollar > 0) row.wins += 1;
+      row.netPnlDollar += tr.pnlDollar;
+      row.totalR += tr.pnlRMultiple;
+    }
+
+    let bestDay: (typeof rows)[number] | null = null;
+    for (const row of rows) {
+      row.winRatePercent = row.tradeCount > 0 ? (row.wins / row.tradeCount) * 100 : 0;
+      if (
+        row.tradeCount > 0 &&
+        row.netPnlDollar > 0 &&
+        (!bestDay || row.netPnlDollar > bestDay.netPnlDollar)
+      ) {
+        bestDay = row;
+      }
+    }
+
+    const maxAbsPnl = Math.max(1, ...rows.map((r) => Math.abs(r.netPnlDollar)));
+    return { days: rows, bestDay, maxAbsPnl };
+  }, [closedTrades, data.settings.sessionTimezone]);
+
   // Psychology dataset + Calendar
   const psychology = useMemo(() => {
     const ruleGroups: Record<
@@ -366,6 +524,106 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
     };
   }, [closedTrades]);
 
+  // Execution Grade vs. PnL (A: 8–10, B: 5–7, C: 1–4) from filtered closed trades
+  const gradePerformance = useMemo(() => {
+    const parseGradeScore = (raw: string | number | null | undefined): number | null => {
+      if (raw === null || raw === undefined) return null;
+      if (typeof raw === 'number') {
+        return Number.isFinite(raw) && raw >= 1 && raw <= 10 ? raw : null;
+      }
+      const trimmed = raw.trim().toUpperCase();
+      if (!trimmed) return null;
+      const numMatch = trimmed.match(/^(\d+(?:\.\d+)?)/);
+      if (numMatch) {
+        const val = parseFloat(numMatch[1]);
+        if (Number.isFinite(val) && val >= 1 && val <= 10) return val;
+      }
+      const letterMap: Record<string, number> = {
+        'A+': 10,
+        A: 9,
+        'A-': 8,
+        'B+': 7,
+        B: 6,
+        'B-': 5,
+        'C+': 4,
+        C: 3,
+        'C-': 2,
+        D: 2,
+        F: 1,
+      };
+      return letterMap[trimmed] ?? null;
+    };
+
+    const tiers = [
+      {
+        key: 'A',
+        badge: 'A-Grade',
+        range: '8–10',
+        accent: '#10B981',
+        badgeClass: 'bg-[#10B981]/15 text-[#10B981]',
+        tradeCount: 0,
+        wins: 0,
+        winRatePercent: 0,
+        totalR: 0,
+        avgR: 0,
+        netPnlDollar: 0,
+      },
+      {
+        key: 'B',
+        badge: 'B-Grade',
+        range: '5–7',
+        accent: '#F59E0B',
+        badgeClass: 'bg-[#F59E0B]/15 text-[#F59E0B]',
+        tradeCount: 0,
+        wins: 0,
+        winRatePercent: 0,
+        totalR: 0,
+        avgR: 0,
+        netPnlDollar: 0,
+      },
+      {
+        key: 'C',
+        badge: 'C-Grade',
+        range: '1–4',
+        accent: '#F43F5E',
+        badgeClass: 'bg-[#F43F5E]/15 text-[#F43F5E]',
+        tradeCount: 0,
+        wins: 0,
+        winRatePercent: 0,
+        totalR: 0,
+        avgR: 0,
+        netPnlDollar: 0,
+      },
+    ];
+
+    let totalGrade = 0;
+    let gradedCount = 0;
+
+    for (const tr of closedTrades) {
+      const score = parseGradeScore(tr.grade);
+      if (score === null) continue;
+      totalGrade += score;
+      gradedCount += 1;
+
+      const idx = score >= 8 ? 0 : score >= 5 ? 1 : 2;
+      const tier = tiers[idx];
+      tier.tradeCount += 1;
+      if (tr.pnlDollar > 0) tier.wins += 1;
+      tier.totalR += tr.pnlRMultiple;
+      tier.netPnlDollar += tr.pnlDollar;
+    }
+
+    for (const tier of tiers) {
+      tier.winRatePercent = tier.tradeCount > 0 ? (tier.wins / tier.tradeCount) * 100 : 0;
+      tier.avgR = tier.tradeCount > 0 ? tier.totalR / tier.tradeCount : 0;
+    }
+
+    const avgGrade = gradedCount > 0 ? totalGrade / gradedCount : 0;
+    const maxAbsPnl = Math.max(1, ...tiers.map((t) => Math.abs(t.netPnlDollar)));
+
+    return { tiers, avgGrade, gradedCount, maxAbsPnl };
+  }, [closedTrades]);
+
   // Equity Curve SVG Geometry
   const curveSvg = useMemo(() => {
     const pts = overview.curvePoints;
@@ -395,6 +653,76 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
     const isUp = overview.endingBalance >= overview.startingBalance;
     return { w, h, coords, lineD, areaD, isUp };
   }, [overview]);
+
+  // Drawdown (Underwater) Series derived chronologically from equity curve
+  const drawdownData = useMemo(() => {
+    const pts = overview.curvePoints;
+    let runningPeak = pts.length > 0 ? pts[0].balance : 0;
+    let maxDrawdownPercent = 0; // <= 0
+
+    const points = pts.map((point) => {
+      runningPeak = Math.max(runningPeak, point.balance);
+      const drawdownDollar = Math.min(0, point.balance - runningPeak);
+      const drawdownPercent =
+        runningPeak > 0 ? Math.min(0, ((point.balance - runningPeak) / runningPeak) * 100) : 0;
+      if (drawdownPercent < maxDrawdownPercent) {
+        maxDrawdownPercent = drawdownPercent;
+      }
+      return {
+        ...point,
+        runningPeak,
+        drawdownDollar,
+        drawdownPercent,
+      };
+    });
+
+    const currentDrawdownPercent =
+      points.length > 0 ? points[points.length - 1].drawdownPercent : 0;
+
+    return { points, maxDrawdownPercent, currentDrawdownPercent };
+  }, [overview.curvePoints]);
+
+  // Drawdown Underwater SVG Geometry (0.0% at top baseline, negative % extending downward)
+  const drawdownSvg = useMemo(() => {
+    const pts = drawdownData.points;
+    const w = 640;
+    const h = 260;
+    const padLeft = 46;
+    const padRight = 16;
+    const padTop = 22;
+    const padBottom = 18;
+    const domainMin = Math.min(-1, drawdownData.maxDrawdownPercent * 1.2);
+    const domainSpan = Math.max(1, 0 - domainMin);
+    const plotW = w - padLeft - padRight;
+    const plotH = h - padTop - padBottom;
+
+    const yForDd = (ddPct: number) => padTop + ((0 - ddPct) / domainSpan) * plotH;
+
+    const coords = pts.map((p, idx) => {
+      const x = pts.length === 1 ? padLeft + plotW / 2 : padLeft + (idx / (pts.length - 1)) * plotW;
+      const y = yForDd(p.drawdownPercent);
+      return { x, y, ...p };
+    });
+
+    const lineD = coords
+      .map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
+      .join(' ');
+    const areaD =
+      coords.length > 1
+        ? `${lineD} L ${coords[coords.length - 1].x.toFixed(1)} ${padTop.toFixed(1)} L ${coords[0].x.toFixed(1)} ${padTop.toFixed(1)} Z`
+        : '';
+
+    const maxCoordY = coords.reduce((acc, c) => Math.max(acc, c.y), padTop);
+    const gradEndY = maxCoordY > padTop + 4 ? maxCoordY : h - padBottom;
+
+    const ticks = [
+      { value: 0, label: '0.0%', y: yForDd(0) },
+      { value: domainMin / 2, label: `${(domainMin / 2).toFixed(1)}%`, y: yForDd(domainMin / 2) },
+      { value: domainMin, label: `${domainMin.toFixed(1)}%`, y: yForDd(domainMin) },
+    ];
+
+    return { w, h, padLeft, padRight, padTop, padBottom, coords, lineD, areaD, gradEndY, ticks };
+  }, [drawdownData]);
 
   // Donut Geometry
   const donutData = useMemo(() => {
@@ -458,10 +786,10 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
   );
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4 lg:min-h-[calc(100vh-3rem)]">
       {/* Single-Row Header: Overview | Analytics | Psychology + Filter + Wallet */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="inline-flex rounded-full bg-[#141417] border border-white/[0.08] p-1 overflow-x-auto">
+      <div className="flex items-center justify-between gap-2 shrink-0">
+        <div className="inline-flex rounded-full bg-[#22222A] border border-white/[0.08] p-1 overflow-x-auto obsidian-scroll">
           {(
             [
               { id: 'OVERVIEW', label: t(lang, 'overview') },
@@ -491,7 +819,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
             className={`relative p-2.5 rounded-full border transition-colors cursor-pointer ${
               showFilters || activeFilterCount > 0
                 ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
-                : 'bg-[#141417] border-white/[0.08] text-zinc-300 hover:text-white'
+                : 'bg-[#22222A] border-white/[0.08] text-zinc-300 hover:text-white'
             }`}
             aria-label="Filter recap"
           >
@@ -506,7 +834,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
           <button
             type="button"
             onClick={onOpenAccountsModal}
-            className="p-2.5 rounded-full bg-[#141417] border border-white/[0.08] text-zinc-300 hover:text-white transition-colors cursor-pointer"
+            className="p-2.5 rounded-full bg-[#22222A] border border-white/[0.08] text-zinc-300 hover:text-white transition-colors cursor-pointer"
             aria-label="Accounts and Capital"
             title={t(lang, 'accountsAndCapital')}
           >
@@ -517,84 +845,72 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
 
       {/* Expandable Account / Market / Date / Tags Filters */}
       {showFilters && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          <select
+        <motion.div
+          initial={{ opacity: 0, y: -6 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.2, ease: BENTO_EASE }}
+          className="relative z-30 rounded-2xl bg-[#1A1A20] border border-white/[0.11] p-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0"
+        >
+          <ObsidianSelect
+            fullWidth
             value={accountFilter}
-            onChange={(e) => setAccountFilter(e.target.value)}
-            className="obsidian-input w-full px-3 py-2 text-xs"
-          >
-            <option value="ALL" className="bg-[#141417]">
-              {t(lang, 'allAccounts')}
-            </option>
-            {data.accounts.map((acc) => (
-              <option key={acc.id} value={acc.id} className="bg-[#141417]">
-                {acc.name}
-              </option>
-            ))}
-          </select>
+            onChange={setAccountFilter}
+            ariaLabel="Filter by account"
+            options={[
+              { value: 'ALL', label: t(lang, 'allAccounts') },
+              ...data.accounts.map((acc) => ({ value: acc.id, label: acc.name })),
+            ]}
+          />
 
-          <select
+          <ObsidianSelect
+            fullWidth
             value={marketFilter}
-            onChange={(e) => setMarketFilter(e.target.value as 'ALL' | 'FUTURE' | 'SPOT')}
-            className="obsidian-input w-full px-3 py-2 text-xs"
-          >
-            <option value="ALL" className="bg-[#141417]">
-              All Markets
-            </option>
-            <option value="FUTURE" className="bg-[#141417]">
-              Future
-            </option>
-            <option value="SPOT" className="bg-[#141417]">
-              Spot
-            </option>
-          </select>
+            onChange={(v) => setMarketFilter(v as 'ALL' | 'FUTURE' | 'SPOT')}
+            ariaLabel="Filter by market"
+            options={[
+              { value: 'ALL', label: 'All Markets' },
+              { value: 'FUTURE', label: 'Future' },
+              { value: 'SPOT', label: 'Spot' },
+            ]}
+          />
 
-          <select
+          <ObsidianSelect
+            fullWidth
             value={dateFilter}
-            onChange={(e) => setDateFilter(e.target.value as DateRangeFilter)}
-            className="obsidian-input w-full px-3 py-2 text-xs"
-          >
-            <option value="ALL" className="bg-[#141417]">
-              All Time
-            </option>
-            <option value="7D" className="bg-[#141417]">
-              Last 7 Days
-            </option>
-            <option value="30D" className="bg-[#141417]">
-              Last 30 Days
-            </option>
-            <option value="90D" className="bg-[#141417]">
-              Last 90 Days
-            </option>
-            <option value="YTD" className="bg-[#141417]">
-              Year to Date
-            </option>
-          </select>
+            onChange={(v) => setDateFilter(v as DateRangeFilter)}
+            ariaLabel="Filter by date range"
+            options={[
+              { value: 'ALL', label: 'All Time' },
+              { value: '7D', label: 'Last 7 Days' },
+              { value: '30D', label: 'Last 30 Days' },
+              { value: '90D', label: 'Last 90 Days' },
+              { value: 'YTD', label: 'Year to Date' },
+            ]}
+          />
 
-          <select
+          <ObsidianSelect
+            fullWidth
             value={tagFilter}
-            onChange={(e) => setTagFilter(e.target.value)}
-            className="obsidian-input w-full px-3 py-2 text-xs"
-          >
-            <option value="ALL" className="bg-[#141417]">
-              {t(lang, 'allTags')}
-            </option>
-            {data.tradeTags.map((tg) => (
-              <option key={tg.id} value={tg.name} className="bg-[#141417]">
-                {tg.name}
-              </option>
-            ))}
-          </select>
-        </div>
+            onChange={setTagFilter}
+            ariaLabel="Filter by tag"
+            options={[
+              { value: 'ALL', label: t(lang, 'allTags') },
+              ...data.tradeTags.map((tg) => ({ value: tg.name, label: tg.name })),
+            ]}
+          />
+        </motion.div>
       )}
 
       {/* ==================== OVERVIEW ==================== */}
       {subTab === 'OVERVIEW' && (
-        <div className="space-y-4">
+        <div key="overview" className="flex flex-col gap-4 lg:flex-1">
           {/* Row 1: Single 5-Column KPI Strip (Ending Balance + 4 Core KPIs) */}
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 shrink-0">
             {/* Ending Balance */}
-            <div className="col-span-2 lg:col-span-1 bento-card p-3.5">
+            <motion.div
+              {...bentoMotion(0.0)}
+              className="col-span-2 lg:col-span-1 rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-3.5"
+            >
               <div className="text-xs text-zinc-400">{t(lang, 'endingBalance')}</div>
               <div className="font-num text-xl font-bold text-[#F4F4F5] tracking-tight mt-1 truncate">
                 {formatMoney(overview.endingBalance, currency, privacyMode)}
@@ -610,19 +926,25 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                 <span className="text-zinc-600">·</span>
                 <span className="text-zinc-300">{formatR(overview.totalR)}</span>
               </div>
-            </div>
+            </motion.div>
 
             {/* Starting Balance */}
-            <div className="bento-card p-3.5">
+            <motion.div
+              {...bentoMotion(0.03)}
+              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-3.5"
+            >
               <div className="text-xs text-zinc-400">{t(lang, 'startingBalance')}</div>
               <div className="font-num text-xl font-bold text-[#F4F4F5] mt-1 truncate">
                 {formatMoney(overview.startingBalance, currency, privacyMode)}
               </div>
               <div className="font-num text-[11px] text-zinc-500 mt-0.5">Base capital</div>
-            </div>
+            </motion.div>
 
             {/* Total Gain/Loss */}
-            <div className="bento-card p-3.5">
+            <motion.div
+              {...bentoMotion(0.06)}
+              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-3.5"
+            >
               <div className="text-xs text-zinc-400">{t(lang, 'totalGainLoss')}</div>
               <div
                 className={`font-num text-xl font-bold mt-1 truncate ${
@@ -638,10 +960,13 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
               <div className="font-num text-[11px] text-zinc-500 mt-0.5">
                 Net {formatPercent(overview.netReturnPct)}
               </div>
-            </div>
+            </motion.div>
 
             {/* Win Rate */}
-            <div className="bento-card p-3.5">
+            <motion.div
+              {...bentoMotion(0.09)}
+              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-3.5"
+            >
               <div className="text-xs text-zinc-400">{t(lang, 'winRate')}</div>
               <div className="font-num text-xl font-bold text-[#F4F4F5] mt-1">
                 {overview.winRate.toFixed(1)}%
@@ -649,10 +974,13 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
               <div className="font-num text-[11px] text-zinc-500 mt-0.5">
                 {overview.winCount}W / {overview.lossCount}L
               </div>
-            </div>
+            </motion.div>
 
             {/* Profit Factor */}
-            <div className="bento-card p-3.5">
+            <motion.div
+              {...bentoMotion(0.12)}
+              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-3.5"
+            >
               <div className="text-xs text-zinc-400">{t(lang, 'profitFactor')}</div>
               <div className="font-num text-xl font-bold text-[#F4F4F5] mt-1">
                 {overview.profitFactor === Infinity
@@ -662,98 +990,298 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
               <div className="font-num text-[11px] text-zinc-500 mt-0.5">
                 {closedTrades.length} closed trades
               </div>
-            </div>
+            </motion.div>
           </div>
 
           {/* Row 2: Side-by-Side 12-Column Split (Account Balance Curve + Statistics) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-            {/* Left (7 cols): Account Balance Curve */}
-            <div className="lg:col-span-7 bento-card p-4 flex flex-col gap-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[#F4F4F5]">
-                  {t(lang, 'accountBalanceCurve')}
-                </h3>
-                {hoverPointIdx !== null && curveSvg.coords[hoverPointIdx] ? (
-                  <div className="font-num text-xs text-zinc-300 truncate">
-                    {curveSvg.coords[hoverPointIdx].label} ·{' '}
-                    <span className="font-semibold text-[#F4F4F5]">
-                      {formatMoney(curveSvg.coords[hoverPointIdx].balance, currency, privacyMode)}
-                    </span>{' '}
-                    <span className="text-zinc-500">
-                      ({formatShortDate(curveSvg.coords[hoverPointIdx].time)})
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch lg:flex-1">
+            {/* Left (7 cols): Account Balance Curve / Drawdown Underwater Chart */}
+            <motion.div
+              {...bentoMotion(0.14)}
+              className="lg:col-span-7 rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col gap-2.5 lg:h-full"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <h3 className="text-sm font-semibold text-[#F4F4F5]">
+                    {t(lang, 'accountBalanceCurve')}
+                  </h3>
+                  <div
+                    className="inline-flex items-center rounded-lg bg-[#22222A] p-0.5 border border-white/[0.08]"
+                    role="tablist"
+                    aria-label="Chart mode"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={curveMode === 'EQUITY'}
+                      onClick={() => setCurveMode('EQUITY')}
+                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                        curveMode === 'EQUITY'
+                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      Equity
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={curveMode === 'DRAWDOWN'}
+                      onClick={() => setCurveMode('DRAWDOWN')}
+                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                        curveMode === 'DRAWDOWN'
+                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      Drawdown
+                    </button>
+                  </div>
+                </div>
+
+                {curveMode === 'EQUITY' ? (
+                  hoverPointIdx !== null && curveSvg.coords[hoverPointIdx] ? (
+                    <div className="font-num text-xs text-zinc-300 flex items-center gap-1.5 min-w-0 truncate">
+                      {curveSvg.coords[hoverPointIdx].tradeNumber !== undefined && (
+                        <TradeNumberBadge
+                          number={curveSvg.coords[hoverPointIdx].tradeNumber!}
+                          size="xs"
+                        />
+                      )}
+                      <span className="truncate">{curveSvg.coords[hoverPointIdx].label}</span>
+                      <span>·</span>
+                      <span className="font-semibold text-[#F4F4F5] shrink-0">
+                        {formatMoney(curveSvg.coords[hoverPointIdx].balance, currency, privacyMode)}
+                      </span>
+                      <span className="text-zinc-500 shrink-0">
+                        ({formatShortDate(curveSvg.coords[hoverPointIdx].time)})
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="font-num text-xs text-zinc-500">
+                      {curveSvg.coords.length} points
+                    </span>
+                  )
+                ) : (
+                  <div className="flex items-center gap-2 font-num text-xs text-[#F43F5E] truncate">
+                    {hoverPointIdx !== null && drawdownSvg.coords[hoverPointIdx] && (
+                      <>
+                        <span className="font-semibold">
+                          {drawdownSvg.coords[hoverPointIdx].drawdownPercent.toFixed(2)}% (
+                          {formatMoney(
+                            drawdownSvg.coords[hoverPointIdx].drawdownDollar,
+                            currency,
+                            privacyMode,
+                            { signed: true }
+                          )}
+                          )
+                        </span>
+                        <span className="text-zinc-600">·</span>
+                      </>
+                    )}
+                    <span className="font-semibold shrink-0">
+                      Max DD: -{Math.abs(drawdownData.maxDrawdownPercent).toFixed(2)}%
                     </span>
                   </div>
-                ) : (
-                  <span className="font-num text-xs text-zinc-500">
-                    {curveSvg.coords.length} points
-                  </span>
                 )}
               </div>
 
-              <div className="relative flex-1 flex items-center rounded-2xl bg-[#09090B] border border-white/[0.05] p-3">
-                <svg
-                  viewBox={`0 0 ${curveSvg.w} ${curveSvg.h}`}
-                  className="w-full h-56 lg:h-[320px] overflow-visible"
-                  onMouseLeave={() => setHoverPointIdx(null)}
-                >
-                  <defs>
-                    <linearGradient id="equityGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop
-                        offset="0%"
-                        stopColor={curveSvg.isUp ? '#10B981' : '#F43F5E'}
-                        stopOpacity="0.25"
-                      />
-                      <stop
-                        offset="100%"
-                        stopColor={curveSvg.isUp ? '#10B981' : '#F43F5E'}
-                        stopOpacity="0.0"
-                      />
-                    </linearGradient>
-                  </defs>
-
-                  {curveSvg.areaD && <path d={curveSvg.areaD} fill="url(#equityGrad)" />}
-                  <path
-                    d={curveSvg.lineD}
-                    fill="none"
-                    stroke={curveSvg.isUp ? '#10B981' : '#F43F5E'}
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-
-                  {curveSvg.coords.map((pt, idx) => (
-                    <g key={`${pt.time}_${idx}`}>
-                      {hoverPointIdx === idx && (
-                        <line
-                          x1={pt.x}
-                          x2={pt.x}
-                          y1={12}
-                          y2={curveSvg.h - 12}
-                          stroke="rgba(255,255,255,0.16)"
-                          strokeDasharray="3 3"
+              <div className="relative flex-1 flex items-center rounded-2xl bg-[#111116] border border-white/[0.06] p-3 min-h-[260px] lg:min-h-[380px] overflow-x-auto obsidian-scroll">
+                {curveMode === 'EQUITY' ? (
+                  <svg
+                    viewBox={`0 0 ${curveSvg.w} ${curveSvg.h}`}
+                    className="w-full h-56 lg:h-full lg:min-h-[340px] overflow-visible"
+                    onMouseLeave={() => setHoverPointIdx(null)}
+                  >
+                    <defs>
+                      <linearGradient id="equityGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop
+                          offset="0%"
+                          stopColor={curveSvg.isUp ? '#10B981' : '#F43F5E'}
+                          stopOpacity="0.25"
                         />
+                        <stop
+                          offset="100%"
+                          stopColor={curveSvg.isUp ? '#10B981' : '#F43F5E'}
+                          stopOpacity="0.0"
+                        />
+                      </linearGradient>
+                    </defs>
+
+                    {curveSvg.areaD && <path d={curveSvg.areaD} fill="url(#equityGrad)" />}
+                    <path
+                      d={curveSvg.lineD}
+                      fill="none"
+                      stroke={curveSvg.isUp ? '#10B981' : '#F43F5E'}
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+
+                    {curveSvg.coords.map((pt, idx) => (
+                      <g key={`${pt.time}_${idx}`}>
+                        {hoverPointIdx === idx && (
+                          <line
+                            x1={pt.x}
+                            x2={pt.x}
+                            y1={12}
+                            y2={curveSvg.h - 12}
+                            stroke="rgba(255,255,255,0.16)"
+                            strokeDasharray="3 3"
+                          />
+                        )}
+                        <circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r={hoverPointIdx === idx ? 5 : 3}
+                          fill={curveSvg.isUp ? '#10B981' : '#F43F5E'}
+                          stroke="#111116"
+                          strokeWidth="2"
+                        />
+                        <rect
+                          x={pt.x - 16}
+                          y={0}
+                          width={32}
+                          height={curveSvg.h}
+                          fill="transparent"
+                          className="cursor-pointer"
+                          onMouseEnter={() => setHoverPointIdx(idx)}
+                          onClick={() => setHoverPointIdx(idx)}
+                        />
+                      </g>
+                    ))}
+                  </svg>
+                ) : (
+                  <>
+                    <svg
+                      viewBox={`0 0 ${drawdownSvg.w} ${drawdownSvg.h}`}
+                      className="w-full h-56 lg:h-full lg:min-h-[340px] overflow-visible"
+                      onMouseLeave={() => setHoverPointIdx(null)}
+                    >
+                      <defs>
+                        <linearGradient
+                          id="drawdownGrad"
+                          gradientUnits="userSpaceOnUse"
+                          x1="0"
+                          y1={drawdownSvg.padTop}
+                          x2="0"
+                          y2={drawdownSvg.gradEndY}
+                        >
+                          <stop offset="0%" stopColor="#F43F5E" stopOpacity="0.02" />
+                          <stop offset="100%" stopColor="#F43F5E" stopOpacity="0.28" />
+                        </linearGradient>
+                      </defs>
+
+                      {/* Horizontal gridlines + Y-axis labels (0.0% baseline at top) */}
+                      {drawdownSvg.ticks.map((tk, i) => (
+                        <g key={tk.label}>
+                          <line
+                            x1={drawdownSvg.padLeft}
+                            x2={drawdownSvg.w - drawdownSvg.padRight}
+                            y1={tk.y}
+                            y2={tk.y}
+                            stroke={i === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.06)'}
+                            strokeDasharray={i === 0 ? '4 4' : '2 4'}
+                            strokeWidth="1"
+                          />
+                          <text
+                            x={drawdownSvg.padLeft - 6}
+                            y={tk.y + 3}
+                            textAnchor="end"
+                            fill={i === 0 ? '#A1A1AA' : '#71717A'}
+                            fontSize="10"
+                            className="font-num"
+                          >
+                            {tk.label}
+                          </text>
+                        </g>
+                      ))}
+
+                      {drawdownSvg.areaD && (
+                        <path d={drawdownSvg.areaD} fill="url(#drawdownGrad)" />
                       )}
-                      <circle
-                        cx={pt.x}
-                        cy={pt.y}
-                        r={hoverPointIdx === idx ? 5 : 3}
-                        fill={curveSvg.isUp ? '#10B981' : '#F43F5E'}
-                        stroke="#09090B"
-                        strokeWidth="2"
+                      <path
+                        d={drawdownSvg.lineD}
+                        fill="none"
+                        stroke="#F43F5E"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
                       />
-                      <rect
-                        x={pt.x - 16}
-                        y={0}
-                        width={32}
-                        height={curveSvg.h}
-                        fill="transparent"
-                        className="cursor-pointer"
-                        onMouseEnter={() => setHoverPointIdx(idx)}
-                        onClick={() => setHoverPointIdx(idx)}
-                      />
-                    </g>
-                  ))}
-                </svg>
+
+                      {drawdownSvg.coords.map((pt, idx) => (
+                        <g key={`dd_${pt.time}_${idx}`}>
+                          {hoverPointIdx === idx && (
+                            <line
+                              x1={pt.x}
+                              x2={pt.x}
+                              y1={drawdownSvg.padTop}
+                              y2={drawdownSvg.h - drawdownSvg.padBottom}
+                              stroke="rgba(244,63,94,0.35)"
+                              strokeDasharray="3 3"
+                            />
+                          )}
+                          <circle
+                            cx={pt.x}
+                            cy={pt.y}
+                            r={hoverPointIdx === idx ? 5 : 3}
+                            fill="#F43F5E"
+                            stroke="#111116"
+                            strokeWidth="2"
+                          />
+                          <rect
+                            x={pt.x - 16}
+                            y={0}
+                            width={32}
+                            height={drawdownSvg.h}
+                            fill="transparent"
+                            className="cursor-pointer"
+                            onMouseEnter={() => setHoverPointIdx(idx)}
+                            onClick={() => setHoverPointIdx(idx)}
+                          />
+                        </g>
+                      ))}
+                    </svg>
+
+                    {/* Clean hover tooltip for Drawdown Underwater Chart */}
+                    {hoverPointIdx !== null && drawdownSvg.coords[hoverPointIdx] && (() => {
+                      const pt = drawdownSvg.coords[hoverPointIdx];
+                      const leftPct = Math.min(82, Math.max(18, (pt.x / drawdownSvg.w) * 100));
+                      return (
+                        <div
+                          className="pointer-events-none absolute bottom-3 z-10 -translate-x-1/2 rounded-xl bg-[#1A1A20]/95 border border-white/[0.12] shadow-xl px-3 py-2 backdrop-blur-md min-w-[152px]"
+                          style={{ left: `${leftPct}%` }}
+                        >
+                          <div className="flex items-center justify-between gap-3 text-[11px] text-zinc-400">
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              {pt.tradeNumber !== undefined && (
+                                <TradeNumberBadge number={pt.tradeNumber} size="xs" />
+                              )}
+                              <span className="truncate max-w-[96px]">{pt.label}</span>
+                            </span>
+                            <span className="font-num shrink-0">{formatShortDate(pt.time)}</span>
+                          </div>
+                          <div className="mt-1.5 space-y-0.5 font-num text-xs">
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-zinc-500">Drawdown (%)</span>
+                              <span className="font-semibold text-[#F43F5E]">
+                                {pt.drawdownPercent.toFixed(2)}%
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-zinc-500">Drawdown ($)</span>
+                              <span className="font-semibold text-[#F43F5E]">
+                                {formatMoney(pt.drawdownDollar, currency, privacyMode, {
+                                  signed: true,
+                                })}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </>
+                )}
 
                 {/* Tiny 28px floating AI sparkle icon in bottom-right corner of Account Balance Curve */}
                 <button
@@ -761,15 +1289,18 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                   onClick={() => setAiCoachOpen(true)}
                   title="AI Coach Analysis (up to 25 closed trades)"
                   aria-label="Open AI Coach Analysis"
-                  className="absolute bottom-2.5 right-2.5 h-7 w-7 rounded-full bg-[#1D1D22]/90 border border-white/[0.14] text-[#F4F4F5] hover:bg-[#F4F4F5] hover:text-[#09090B] flex items-center justify-center shadow-lg transition-colors cursor-pointer"
+                  className="absolute bottom-2.5 right-2.5 h-7 w-7 rounded-full bg-[#22222A]/95 border border-white/[0.14] text-[#F4F4F5] hover:bg-[#F4F4F5] hover:text-[#09090B] flex items-center justify-center shadow-lg transition-colors cursor-pointer"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                 </button>
               </div>
-            </div>
+            </motion.div>
 
             {/* Right (5 cols): Visual 4-Block Statistics */}
-            <div className="lg:col-span-5 bento-card p-4 space-y-3 flex flex-col justify-between">
+            <motion.div
+              {...bentoMotion(0.18)}
+              className="lg:col-span-5 rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col justify-between gap-3 lg:h-full"
+            >
               <h3 className="text-sm font-semibold text-[#F4F4F5]">{t(lang, 'statistics')}</h3>
 
               {/* Block 1: Outcome Ratio Bar */}
@@ -782,7 +1313,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                     <span className="text-rose-400">{overview.lossCount} Loss</span>
                   </div>
                 </div>
-                <div className="h-2 w-full rounded-full bg-[#1D1D22] overflow-hidden flex">
+                <div className="h-2 w-full rounded-full bg-[#22222A] overflow-hidden flex">
                   {closedTrades.length > 0 && (
                     <>
                       <div
@@ -814,7 +1345,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                       Avg Loss -{formatMoney(overview.avgLoss, currency, privacyMode)}
                     </span>
                   </div>
-                  <div className="h-1.5 w-full rounded-full bg-[#1D1D22] overflow-hidden flex">
+                  <div className="h-1.5 w-full rounded-full bg-[#22222A] overflow-hidden flex">
                     <div
                       className="bg-emerald-500 h-full"
                       style={{
@@ -839,7 +1370,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                       Worst {formatMoney(overview.worstTrade, currency, privacyMode)}
                     </span>
                   </div>
-                  <div className="h-1.5 w-full rounded-full bg-[#1D1D22] overflow-hidden flex">
+                  <div className="h-1.5 w-full rounded-full bg-[#22222A] overflow-hidden flex">
                     <div
                       className="bg-emerald-500 h-full"
                       style={{
@@ -859,7 +1390,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
 
               {/* Block 3: Long vs Short Mini-Tiles */}
               <div className="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-white/[0.06]">
-                <div className="rounded-xl bg-[#1D1D22]/70 p-3">
+                <div className="rounded-xl bg-[#22222A] border border-white/[0.08] p-3">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-semibold text-emerald-400">LONG</span>
                     <span className="font-num text-[11px] text-zinc-400">
@@ -875,7 +1406,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-[#1D1D22]/70 p-3">
+                <div className="rounded-xl bg-[#22222A] border border-white/[0.08] p-3">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-semibold text-rose-400">SHORT</span>
                     <span className="font-num text-[11px] text-zinc-400">
@@ -935,75 +1466,582 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                   </div>
                 </div>
               </div>
-            </div>
+            </motion.div>
           </div>
         </div>
       )}
 
       {/* ==================== ANALYTICS ==================== */}
       {subTab === 'ANALYTICS' && (
-        <div className="space-y-4">
+        <div key="analytics" className="flex flex-col gap-4 lg:flex-1">
           {/* Row 1: Gain vs. Loss (Monthly) [7 cols] + Pair Breakdown Donut [5 cols] */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-            {/* Left (7 cols): Gain vs. Loss (Monthly) */}
-            <div className="lg:col-span-7 bento-card p-4 flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-[#F4F4F5]">
-                  {t(lang, 'gainVsLossMonthly')}
-                </h3>
-                <div className="flex items-center gap-3 text-[11px]">
-                  <span className="inline-flex items-center gap-1.5 text-emerald-400">
-                    <span className="h-2 w-2 rounded-xs bg-emerald-500" />
-                    Gain
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 text-rose-400">
-                    <span className="h-2 w-2 rounded-xs bg-rose-500" />
-                    Loss
-                  </span>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch lg:flex-1 lg:min-h-[280px]">
+            {/* Left (7 cols): Gain vs. Loss (Monthly) / R-Multiple Distribution / MFE */}
+            <motion.div
+              {...bentoMotion(0.0)}
+              className="lg:col-span-7 rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
+                <div className="flex items-center gap-2.5">
+                  <h3 className="text-sm font-semibold text-[#F4F4F5]">
+                    {t(lang, 'gainVsLossMonthly')}
+                  </h3>
+                  <div
+                    className="inline-flex items-center rounded-lg bg-[#22222A] p-0.5 border border-white/[0.08]"
+                    role="tablist"
+                    aria-label="Analytics chart mode"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={analyticsChartMode === 'MONTHLY'}
+                      onClick={() => {
+                        setAnalyticsChartMode('MONTHLY');
+                        setHoverRBucketIdx(null);
+                        setHoverMfeIdx(null);
+                      }}
+                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                        analyticsChartMode === 'MONTHLY'
+                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      Monthly
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={analyticsChartMode === 'R_DIST'}
+                      onClick={() => {
+                        setAnalyticsChartMode('R_DIST');
+                        setHoverMfeIdx(null);
+                      }}
+                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                        analyticsChartMode === 'R_DIST'
+                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      R-Dist
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={analyticsChartMode === 'MFE'}
+                      onClick={() => {
+                        setAnalyticsChartMode('MFE');
+                        setHoverRBucketIdx(null);
+                      }}
+                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                        analyticsChartMode === 'MFE'
+                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      MFE
+                    </button>
+                  </div>
                 </div>
+
+                {analyticsChartMode === 'MONTHLY' ? (
+                  <div className="flex items-center gap-3 text-[11px]">
+                    <span className="inline-flex items-center gap-1.5 text-emerald-400">
+                      <span className="h-2 w-2 rounded-xs bg-emerald-500" />
+                      Gain
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-rose-400">
+                      <span className="h-2 w-2 rounded-xs bg-rose-500" />
+                      Loss
+                    </span>
+                  </div>
+                ) : analyticsChartMode === 'R_DIST' ? (
+                  <span
+                    className={`font-num text-xs font-semibold ${
+                      rDistribution.avgR > 0
+                        ? 'text-emerald-400'
+                        : rDistribution.avgR < 0
+                        ? 'text-[#F43F5E]'
+                        : 'text-zinc-300'
+                    }`}
+                  >
+                    Avg R: {formatR(rDistribution.avgR)}
+                  </span>
+                ) : (
+                  <span
+                    className={`font-num text-xs font-semibold ${
+                      !mfeEfficiency.hasCapturable
+                        ? 'text-zinc-500'
+                        : mfeEfficiency.avgCapturePct >= 65
+                        ? 'text-[#10B981]'
+                        : mfeEfficiency.avgCapturePct >= 40
+                        ? 'text-[#F59E0B]'
+                        : 'text-[#F43F5E]'
+                    }`}
+                  >
+                    Avg Capture:{' '}
+                    {mfeEfficiency.hasCapturable
+                      ? `${mfeEfficiency.avgCapturePct.toFixed(0)}%`
+                      : '0%'}
+                  </span>
+                )}
               </div>
 
-              {analytics.monthlyBars.length === 0 ? (
-                <div className="flex-1 min-h-[210px] lg:h-[230px] flex items-center justify-center rounded-2xl bg-[#09090B] border border-white/[0.05]">
-                  <p className="text-xs text-zinc-500">No closed trades in range.</p>
+              {analyticsChartMode === 'MONTHLY' ? (
+                analytics.monthlyBars.length === 0 ? (
+                  <div className="flex-1 min-h-[210px] lg:h-full flex items-center justify-center rounded-2xl bg-[#111116] border border-white/[0.06]">
+                    <p className="text-xs text-zinc-500">No closed trades in range.</p>
+                  </div>
+                ) : (
+                  <div className="flex-1 flex items-end justify-around gap-3 h-[210px] lg:h-full lg:min-h-[210px] pt-5 px-3 rounded-2xl bg-[#111116] border border-white/[0.06] overflow-x-auto obsidian-scroll">
+                    {(() => {
+                      const maxVal = Math.max(
+                        1,
+                        ...analytics.monthlyBars.flatMap((m) => [m.gain, m.loss])
+                      );
+                      return analytics.monthlyBars.map((m) => (
+                        <div
+                          key={m.label}
+                          className="flex flex-col items-center gap-2 flex-1 max-w-[76px] h-full justify-end pb-2.5"
+                        >
+                          <div className="flex items-end gap-1.5 flex-1 w-full justify-center">
+                            <div
+                              className="w-4 rounded-t-md bg-emerald-500/90 transition-all"
+                              style={{ height: `${Math.max(4, (m.gain / maxVal) * 100)}%` }}
+                              title={`Gain: ${formatMoney(m.gain, currency, privacyMode)}`}
+                            />
+                            <div
+                              className="w-4 rounded-t-md bg-rose-500/90 transition-all"
+                              style={{ height: `${Math.max(4, (m.loss / maxVal) * 100)}%` }}
+                              title={`Loss: -${formatMoney(m.loss, currency, privacyMode)}`}
+                            />
+                          </div>
+                          <span className="font-num text-[11px] text-zinc-400 whitespace-nowrap">
+                            {m.label}
+                          </span>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                )
+              ) : analyticsChartMode === 'R_DIST' ? (
+                rDistribution.totalClosed === 0 ? (
+                  <div className="flex-1 min-h-[210px] lg:h-full flex items-center justify-center rounded-2xl bg-[#111116] border border-white/[0.06]">
+                    <p className="text-xs text-zinc-500">No closed trades in range.</p>
+                  </div>
+                ) : (
+                  <div
+                    className="relative flex-1 flex items-end justify-around gap-2 sm:gap-3 h-[210px] lg:h-full lg:min-h-[210px] pt-7 pb-2.5 px-3 sm:px-5 rounded-2xl bg-[#111116] border border-white/[0.06] overflow-x-auto obsidian-scroll"
+                    onMouseLeave={() => setHoverRBucketIdx(null)}
+                  >
+                    {/* Subtle horizontal reference gridlines */}
+                    <div className="pointer-events-none absolute inset-x-4 top-7 bottom-8 flex flex-col justify-between">
+                      <div className="border-t border-dashed border-white/[0.05]" />
+                      <div className="border-t border-dashed border-white/[0.05]" />
+                      <div className="border-t border-white/[0.08]" />
+                    </div>
+
+                    {rDistribution.buckets.map((bucket, idx) => {
+                      const isHovered = hoverRBucketIdx === idx;
+                      const isDimmed = hoverRBucketIdx !== null && !isHovered;
+                      const barHeightPct =
+                        bucket.count > 0
+                          ? Math.max(8, (bucket.count / rDistribution.maxCount) * 100)
+                          : 0;
+
+                      return (
+                        <div
+                          key={bucket.key}
+                          className="relative z-[1] flex flex-col items-center gap-2 flex-1 max-w-[82px] h-full justify-end cursor-pointer"
+                          onMouseEnter={() => setHoverRBucketIdx(idx)}
+                          onClick={() => setHoverRBucketIdx((cur) => (cur === idx ? null : idx))}
+                        >
+                          <div className="flex flex-col items-center justify-end flex-1 w-full">
+                            <span
+                              className={`font-num text-[11px] font-semibold mb-1 transition-opacity ${
+                                bucket.count > 0
+                                  ? isDimmed
+                                    ? 'text-zinc-500'
+                                    : 'text-[#F4F4F5]'
+                                  : 'opacity-0 select-none'
+                              }`}
+                            >
+                              {bucket.count > 0 ? bucket.count : '0'}
+                            </span>
+                            <div
+                              className="w-full max-w-[44px] rounded-t-[6px] transition-all duration-200"
+                              style={{
+                                backgroundColor: bucket.color,
+                                height: bucket.count > 0 ? `${barHeightPct}%` : '2px',
+                                opacity:
+                                  bucket.count === 0 ? 0.2 : isDimmed ? 0.45 : isHovered ? 1 : 0.9,
+                              }}
+                            />
+                          </div>
+                          <span
+                            className={`font-num text-[11px] whitespace-nowrap transition-colors ${
+                              isHovered ? 'text-[#F4F4F5] font-semibold' : 'text-zinc-400'
+                            }`}
+                          >
+                            {bucket.label}
+                          </span>
+                        </div>
+                      );
+                    })}
+
+                    {/* Hover Tooltip */}
+                    {hoverRBucketIdx !== null && rDistribution.buckets[hoverRBucketIdx] && (() => {
+                      const b = rDistribution.buckets[hoverRBucketIdx];
+                      const leftPct = Math.min(82, Math.max(18, ((hoverRBucketIdx + 0.5) / 6) * 100));
+                      return (
+                        <div
+                          className="pointer-events-none absolute top-2.5 z-10 -translate-x-1/2 rounded-xl bg-[#1A1A20]/95 border border-white/[0.12] shadow-xl px-3 py-2 backdrop-blur-md min-w-[158px]"
+                          style={{ left: `${leftPct}%` }}
+                        >
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-[#F4F4F5]">
+                            <span
+                              className="h-2 w-2 rounded-full shrink-0"
+                              style={{ backgroundColor: b.color }}
+                            />
+                            <span className="font-num">{b.label}</span>
+                          </div>
+                          <div className="mt-1 space-y-0.5 font-num text-[11px]">
+                            <div className="text-zinc-300">
+                              {b.count} {b.count === 1 ? 'trade' : 'trades'} (
+                              {b.percentOfTotal.toFixed(0)}%)
+                            </div>
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-zinc-500">Net PnL</span>
+                              <span
+                                className={`font-semibold ${
+                                  b.netPnlDollar > 0
+                                    ? 'text-emerald-400'
+                                    : b.netPnlDollar < 0
+                                    ? 'text-[#F43F5E]'
+                                    : 'text-zinc-300'
+                                }`}
+                              >
+                                {formatMoney(b.netPnlDollar, currency, privacyMode, {
+                                  signed: true,
+                                })}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )
+              ) : mfeEfficiency.items.length === 0 ? (
+                <div className="flex-1 min-h-[210px] lg:h-full flex items-center justify-center rounded-2xl bg-[#111116] border border-white/[0.06] px-6 text-center">
+                  <p className="text-xs text-zinc-500 max-w-xs">
+                    Log MTM updates on open trades to compare Peak MFE vs. Final PnL.
+                  </p>
                 </div>
               ) : (
-                <div className="flex-1 flex items-end justify-around gap-3 h-[210px] lg:h-[230px] pt-4 px-3 rounded-2xl bg-[#09090B] border border-white/[0.05]">
+                <div
+                  className="relative flex-1 flex flex-col h-[210px] lg:h-full lg:min-h-[210px] pt-3 pb-2 px-3 rounded-2xl bg-[#111116] border border-white/[0.06] overflow-x-auto obsidian-scroll"
+                  onMouseLeave={() => setHoverMfeIdx(null)}
+                >
+                  {/* Compact inline legend */}
+                  <div className="flex items-center justify-end gap-3 text-[10px] text-zinc-400 mb-1 shrink-0">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-xs bg-[#10B981]/30 border border-[#10B981]" />
+                      Peak MFE
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2 w-2 rounded-xs bg-[#10B981]" />
+                      Final PnL
+                    </span>
+                  </div>
+
                   {(() => {
-                    const maxVal = Math.max(
-                      1,
-                      ...analytics.monthlyBars.flatMap((m) => [m.gain, m.loss])
-                    );
-                    return analytics.monthlyBars.map((m) => (
-                      <div
-                        key={m.label}
-                        className="flex flex-col items-center gap-2 flex-1 max-w-[76px] h-full justify-end pb-2.5"
+                    const items = mfeEfficiency.items;
+                    const w = 640;
+                    const h = 210;
+                    const padLeft = 38;
+                    const padRight = 12;
+                    const padTop = 12;
+                    const padBottom = 26;
+                    const plotW = w - padLeft - padRight;
+                    const plotH = h - padTop - padBottom;
+                    const topR = Math.ceil(mfeEfficiency.maxPosR * 1.15 * 2) / 2;
+                    const botR =
+                      mfeEfficiency.minNegR < 0
+                        ? Math.floor(mfeEfficiency.minNegR * 1.15 * 2) / 2
+                        : 0;
+                    const spanR = Math.max(0.5, topR - botR);
+                    const yForR = (r: number) => padTop + ((topR - r) / spanR) * plotH;
+                    const zeroY = yForR(0);
+                    const slotW = plotW / items.length;
+                    const barW = Math.min(18, Math.max(8, slotW * 0.28));
+                    const gapW = Math.min(4, Math.max(2, slotW * 0.06));
+
+                    const yTicks: { val: number; label: string }[] = [
+                      { val: topR, label: `+${topR.toFixed(1)}R` },
+                      { val: 0, label: '0R' },
+                    ];
+                    if (botR < 0) {
+                      yTicks.push({ val: botR, label: `${botR.toFixed(1)}R` });
+                    } else if (topR >= 1) {
+                      yTicks.splice(1, 0, {
+                        val: topR / 2,
+                        label: `+${(topR / 2).toFixed(1)}R`,
+                      });
+                    }
+
+                    return (
+                      <svg
+                        viewBox={`0 0 ${w} ${h}`}
+                        className="w-full flex-1 min-h-[168px] overflow-visible"
                       >
-                        <div className="flex items-end gap-1.5 flex-1 max-h-[155px] w-full justify-center">
-                          <div
-                            className="w-4 rounded-t-md bg-emerald-500/90 transition-all"
-                            style={{ height: `${Math.max(4, (m.gain / maxVal) * 100)}%` }}
-                            title={`Gain: ${formatMoney(m.gain, currency, privacyMode)}`}
-                          />
-                          <div
-                            className="w-4 rounded-t-md bg-rose-500/90 transition-all"
-                            style={{ height: `${Math.max(4, (m.loss / maxVal) * 100)}%` }}
-                            title={`Loss: -${formatMoney(m.loss, currency, privacyMode)}`}
-                          />
+                        {/* Horizontal reference gridlines & Y ticks */}
+                        {yTicks.map((tk) => {
+                          const y = yForR(tk.val);
+                          const isZero = tk.val === 0;
+                          return (
+                            <g key={tk.label}>
+                              <line
+                                x1={padLeft}
+                                x2={w - padRight}
+                                y1={y}
+                                y2={y}
+                                stroke={
+                                  isZero ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.06)'
+                                }
+                                strokeDasharray={isZero ? undefined : '3 3'}
+                                strokeWidth="1"
+                              />
+                              <text
+                                x={padLeft - 6}
+                                y={y + 3}
+                                textAnchor="end"
+                                fill={isZero ? '#A1A1AA' : '#71717A'}
+                                fontSize="9.5"
+                                className="font-num"
+                              >
+                                {tk.label}
+                              </text>
+                            </g>
+                          );
+                        })}
+
+                        {/* Grouped bars per trade */}
+                        {items.map((it, idx) => {
+                          const cx = padLeft + (idx + 0.5) * slotW;
+                          const isHovered = hoverMfeIdx === idx;
+                          const isDimmed = hoverMfeIdx !== null && !isHovered;
+
+                          const mfeTopY = yForR(it.peakMfeR);
+                          const mfeH = Math.max(it.peakMfeR > 0 ? 3 : 1, zeroY - mfeTopY);
+
+                          const finalIsPos = it.finalR > 0;
+                          const finalIsNeg = it.finalR < 0;
+                          const finalColor = finalIsPos
+                            ? '#10B981'
+                            : finalIsNeg
+                            ? '#F43F5E'
+                            : '#71717A';
+                          const finalY = finalIsPos
+                            ? yForR(it.finalR)
+                            : finalIsNeg
+                            ? zeroY
+                            : zeroY - 1.5;
+                          const finalH = finalIsPos
+                            ? Math.max(3, zeroY - yForR(it.finalR))
+                            : finalIsNeg
+                            ? Math.max(3, yForR(it.finalR) - zeroY)
+                            : 3;
+
+                          const x1 = cx - gapW / 2 - barW;
+                          const x2 = cx + gapW / 2;
+
+                          return (
+                            <g
+                              key={it.id}
+                              opacity={isDimmed ? 0.35 : 1}
+                              className="transition-opacity cursor-pointer"
+                              onMouseEnter={() => setHoverMfeIdx(idx)}
+                              onClick={() => setHoverMfeIdx((cur) => (cur === idx ? null : idx))}
+                            >
+                              {/* Subtle hover highlight backdrop */}
+                              {isHovered && (
+                                <rect
+                                  x={cx - slotW * 0.44}
+                                  y={padTop}
+                                  width={slotW * 0.88}
+                                  height={plotH}
+                                  rx="6"
+                                  fill="rgba(255,255,255,0.04)"
+                                />
+                              )}
+
+                              {/* Bar 1: Peak MFE */}
+                              <rect
+                                x={x1}
+                                y={mfeTopY}
+                                width={barW}
+                                height={mfeH}
+                                rx="3"
+                                fill="rgba(16, 185, 129, 0.30)"
+                                stroke="#10B981"
+                                strokeWidth="1.25"
+                              />
+
+                              {/* Bar 2: Final PnL */}
+                              <rect
+                                x={x2}
+                                y={finalY}
+                                width={barW}
+                                height={finalH}
+                                rx="3"
+                                fill={finalColor}
+                              />
+
+                              {/* X-axis trade label with hollow SVG capsule */}
+                              {(() => {
+                                const numStr = String(it.tradeNumber);
+                                const showPair = items.length <= 7;
+                                const pillH = 14;
+                                const pillW = Math.max(18, numStr.length * 5.6 + 8);
+                                const pairEstW = showPair ? it.pairLabel.length * 5.8 : 0;
+                                const gapPx = showPair ? 4 : 0;
+                                const totalW = pillW + gapPx + pairEstW;
+                                const startX = cx - totalW / 2;
+                                const pillY = h - 18;
+                                const centerY = pillY + pillH / 2;
+                                return (
+                                  <g>
+                                    <rect
+                                      x={startX}
+                                      y={pillY}
+                                      width={pillW}
+                                      height={pillH}
+                                      rx="7"
+                                      fill="none"
+                                      stroke={
+                                        isHovered
+                                          ? 'rgba(244,244,245,0.85)'
+                                          : 'rgba(161,161,170,0.55)'
+                                      }
+                                      strokeWidth="1"
+                                    />
+                                    <text
+                                      x={startX + pillW / 2}
+                                      y={centerY + 0.5}
+                                      textAnchor="middle"
+                                      dominantBaseline="central"
+                                      fill={isHovered ? '#F4F4F5' : '#A1A1AA'}
+                                      fontSize="8.5"
+                                      fontWeight={500}
+                                      style={{
+                                        fontFamily:
+                                          'ui-sans-serif, system-ui, -apple-system, sans-serif',
+                                        fontVariantNumeric: 'tabular-nums',
+                                      }}
+                                    >
+                                      {numStr}
+                                    </text>
+                                    {showPair && (
+                                      <text
+                                        x={startX + pillW + gapPx}
+                                        y={centerY + 0.5}
+                                        textAnchor="start"
+                                        dominantBaseline="central"
+                                        fill={isHovered ? '#F4F4F5' : '#71717A'}
+                                        fontSize="9.5"
+                                        fontWeight={isHovered ? 600 : 400}
+                                        className="font-num"
+                                      >
+                                        {it.pairLabel}
+                                      </text>
+                                    )}
+                                  </g>
+                                );
+                              })()}
+
+                              {/* Invisible hit column */}
+                              <rect
+                                x={cx - slotW / 2}
+                                y={0}
+                                width={slotW}
+                                height={h}
+                                fill="transparent"
+                              />
+                            </g>
+                          );
+                        })}
+                      </svg>
+                    );
+                  })()}
+
+                  {/* Hover Tooltip */}
+                  {hoverMfeIdx !== null && mfeEfficiency.items[hoverMfeIdx] && (() => {
+                    const it = mfeEfficiency.items[hoverMfeIdx];
+                    const n = mfeEfficiency.items.length;
+                    const leftPct = Math.min(80, Math.max(20, ((hoverMfeIdx + 0.5) / n) * 100));
+                    const captureColor =
+                      it.capturePct >= 65
+                        ? 'text-[#10B981]'
+                        : it.capturePct >= 40
+                        ? 'text-[#F59E0B]'
+                        : 'text-[#F43F5E]';
+
+                    return (
+                      <div
+                        className="pointer-events-none absolute top-2.5 z-10 -translate-x-1/2 rounded-xl bg-[#1A1A20]/95 border border-white/[0.12] shadow-xl px-3 py-2 backdrop-blur-md min-w-[172px]"
+                        style={{ left: `${leftPct}%` }}
+                      >
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#F4F4F5] min-w-0">
+                          <TradeNumberBadge number={it.tradeNumber} size="xs" />
+                          <span className="font-num truncate">{it.pairLabel}</span>
                         </div>
-                        <span className="font-num text-[11px] text-zinc-400 whitespace-nowrap">
-                          {m.label}
-                        </span>
+                        <div className="mt-1 space-y-0.5 font-num text-[11px]">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-zinc-500">Peak MFE</span>
+                            <span className="font-semibold text-[#10B981]">
+                              +{it.peakMfeR.toFixed(2)}R
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-zinc-500">Final PnL</span>
+                            <span
+                              className={`font-semibold ${
+                                it.finalR > 0
+                                  ? 'text-[#10B981]'
+                                  : it.finalR < 0
+                                  ? 'text-[#F43F5E]'
+                                  : 'text-zinc-400'
+                              }`}
+                            >
+                              {formatR(it.finalR)}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-zinc-500">Capture</span>
+                            <span className={`font-semibold ${captureColor}`}>
+                              {it.capturePct.toFixed(0)}%
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-zinc-500">Left on Table</span>
+                            <span className="font-semibold text-zinc-300">
+                              {it.leftOnTableR.toFixed(2)}R
+                            </span>
+                          </div>
+                        </div>
                       </div>
-                    ));
+                    );
                   })()}
                 </div>
               )}
-            </div>
+            </motion.div>
 
             {/* Right (5 cols): Interactive Pair Breakdown Donut */}
-            <div className="lg:col-span-5 bento-card p-4 flex flex-col gap-3">
-              <div className="flex items-center justify-between">
+            <motion.div
+              {...bentoMotion(0.05)}
+              className="lg:col-span-5 rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between shrink-0">
                 <h3 className="text-sm font-semibold text-[#F4F4F5]">{t(lang, 'pairBreakdown')}</h3>
                 <span className="text-[11px] text-zinc-500">Tap slice to focus</span>
               </div>
@@ -1073,7 +2111,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                     </div>
                   </div>
 
-                  <div className="space-y-1 max-h-[210px] overflow-y-auto pr-1">
+                  <div className="space-y-1 max-h-[210px] overflow-y-auto obsidian-scroll pr-1">
                     {donutData.slices.map((sl) => {
                       const isFocused = focusedPair === sl.pair;
                       return (
@@ -1084,7 +2122,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                             setFocusedPair((cur) => (cur === sl.pair ? null : sl.pair))
                           }
                           className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl transition-colors cursor-pointer ${
-                            isFocused ? 'bg-[#1D1D22]' : 'hover:bg-white/[0.03]'
+                            isFocused ? 'bg-[#22222A] border border-white/[0.08]' : 'hover:bg-white/[0.04]'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
@@ -1115,20 +2153,23 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                   </div>
                 </div>
               )}
-            </div>
+            </motion.div>
           </div>
 
-          {/* Row 2: 3-Column Bento Grid (Strategy Breakdown, Custom Tag Breakdown, Trading Session Performance) */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
+          {/* Row 2: 3-Column Bento Grid (items-start + h-fit so short cards hug tightly) */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start shrink-0">
             {/* Col 1: Strategy Breakdown */}
-            <div className="bento-card p-4 space-y-2.5 flex flex-col">
+            <motion.div
+              {...bentoMotion(0.09)}
+              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 space-y-2.5 flex flex-col h-fit"
+            >
               <h3 className="text-sm font-semibold text-[#F4F4F5]">
                 {t(lang, 'strategyBreakdown')}
               </h3>
               {analytics.strategies.length === 0 ? (
-                <p className="text-xs text-zinc-500 py-6 text-center">No strategy data yet.</p>
+                <p className="text-xs text-zinc-500 py-4 text-center">No strategy data yet.</p>
               ) : (
-                <div className="space-y-2.5 max-h-[240px] overflow-y-auto pr-1">
+                <div className="space-y-2.5 max-h-[240px] overflow-y-auto obsidian-scroll pr-1">
                   {(() => {
                     const maxAbsPnl = Math.max(
                       1,
@@ -1156,7 +2197,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                               {formatMoney(s.pnl, currency, privacyMode, { signed: true })}
                             </span>
                           </div>
-                          <div className="h-1 w-full rounded-full bg-[#1D1D22] overflow-hidden">
+                          <div className="h-1 w-full rounded-full bg-[#22222A] overflow-hidden">
                             <div
                               className={`h-full rounded-full ${
                                 s.pnl >= 0 ? 'bg-emerald-500' : 'bg-rose-500'
@@ -1170,19 +2211,22 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                   })()}
                 </div>
               )}
-            </div>
+            </motion.div>
 
             {/* Col 2: Custom Tag Breakdown */}
-            <div className="bento-card p-4 space-y-2.5 flex flex-col">
+            <motion.div
+              {...bentoMotion(0.13)}
+              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 space-y-2.5 flex flex-col h-fit"
+            >
               <h3 className="text-sm font-semibold text-[#F4F4F5]">
                 {t(lang, 'customTagBreakdown')}
               </h3>
               {analytics.tags.length === 0 ? (
-                <p className="text-xs text-zinc-500 py-6 text-center">
+                <p className="text-xs text-zinc-500 py-4 text-center">
                   No tagged closed trades yet.
                 </p>
               ) : (
-                <div className="space-y-2.5 max-h-[240px] overflow-y-auto pr-1">
+                <div className="space-y-2.5 max-h-[240px] overflow-y-auto obsidian-scroll pr-1">
                   {(() => {
                     const maxAbsPnl = Math.max(
                       1,
@@ -1210,7 +2254,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                               {formatMoney(tg.pnl, currency, privacyMode, { signed: true })}
                             </span>
                           </div>
-                          <div className="h-1 w-full rounded-full bg-[#1D1D22] overflow-hidden">
+                          <div className="h-1 w-full rounded-full bg-[#22222A] overflow-hidden">
                             <div
                               className={`h-full rounded-full ${
                                 tg.pnl >= 0 ? 'bg-emerald-500' : 'bg-rose-500'
@@ -1224,60 +2268,153 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                   })()}
                 </div>
               )}
-            </div>
+            </motion.div>
 
-            {/* Col 3: Trading Session Performance (clean names without (N) count) */}
-            <div className="bento-card p-4 space-y-2.5 flex flex-col">
+            {/* Col 3: Trading Session / Day of Week Performance */}
+            <motion.div
+              {...bentoMotion(0.17)}
+              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 space-y-2.5 flex flex-col h-fit"
+            >
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[#F4F4F5]">
-                  {t(lang, 'tradingSessionPerformance')}
-                </h3>
-                <span className="font-num text-[10px] text-zinc-500 truncate">
-                  {data.settings.sessionTimezone}
-                </span>
+                <div className="flex items-baseline gap-2 min-w-0">
+                  <h3 className="text-sm font-semibold text-[#F4F4F5] truncate">
+                    {sessionCardMode === 'SESSION' ? 'Trading Session' : 'Day of Week'}
+                  </h3>
+                  <span className="font-num text-[10px] text-zinc-500 shrink-0">
+                    {sessionCardMode === 'SESSION'
+                      ? data.settings.sessionTimezone
+                      : weekdayPerformance.bestDay
+                      ? `Best: ${weekdayPerformance.bestDay.dayLabel}`
+                      : data.settings.sessionTimezone}
+                  </span>
+                </div>
+
+                <div
+                  className="inline-flex items-center rounded-lg bg-[#22222A] p-0.5 border border-white/[0.08] shrink-0"
+                  role="tablist"
+                  aria-label="Session or day view"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sessionCardMode === 'SESSION'}
+                    onClick={() => setSessionCardMode('SESSION')}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      sessionCardMode === 'SESSION'
+                        ? 'bg-[#F4F4F5] text-[#09090B]'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Session
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={sessionCardMode === 'DAY'}
+                    onClick={() => setSessionCardMode('DAY')}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      sessionCardMode === 'DAY'
+                        ? 'bg-[#F4F4F5] text-[#09090B]'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Day
+                  </button>
+                </div>
               </div>
 
-              <div className="space-y-2.5">
-                {(() => {
-                  const maxAbsPnl = Math.max(
-                    1,
-                    ...analytics.sessions.map((s) => Math.abs(s.pnl))
-                  );
-                  return analytics.sessions.map((sess) => {
-                    const wr = sess.count > 0 ? (sess.wins / sess.count) * 100 : 0;
-                    const barPct =
-                      sess.count > 0 ? Math.max(6, (Math.abs(sess.pnl) / maxAbsPnl) * 100) : 0;
+              {sessionCardMode === 'SESSION' ? (
+                <div className="space-y-2.5 max-h-[240px] overflow-y-auto obsidian-scroll pr-1">
+                  {(() => {
+                    const maxAbsPnl = Math.max(
+                      1,
+                      ...analytics.sessions.map((s) => Math.abs(s.pnl))
+                    );
+                    return analytics.sessions.map((sess) => {
+                      const wr = sess.count > 0 ? (sess.wins / sess.count) * 100 : 0;
+                      const barPct =
+                        sess.count > 0 ? Math.max(6, (Math.abs(sess.pnl) / maxAbsPnl) * 100) : 0;
+                      return (
+                        <div key={sess.name} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              {/* Clean session name strictly without (N) count */}
+                              <div className="text-xs font-medium text-[#F4F4F5] truncate">
+                                {sess.name}
+                              </div>
+                              <div className="font-num text-[10px] text-zinc-500">
+                                {sess.count > 0
+                                  ? `${wr.toFixed(0)}% WR · ${formatR(sess.totalR)}`
+                                  : 'No closed trades'}
+                              </div>
+                            </div>
+                            <span
+                              className={`font-num text-xs font-semibold shrink-0 ${
+                                sess.pnl > 0
+                                  ? 'text-emerald-400'
+                                  : sess.pnl < 0
+                                  ? 'text-rose-400'
+                                  : 'text-zinc-500'
+                              }`}
+                            >
+                              {formatMoney(sess.pnl, currency, privacyMode, { signed: true })}
+                            </span>
+                          </div>
+                          <div className="h-1 w-full rounded-full bg-[#22222A] overflow-hidden">
+                            {barPct > 0 && (
+                              <div
+                                className={`h-full rounded-full ${
+                                  sess.pnl >= 0 ? 'bg-emerald-500' : 'bg-rose-500'
+                                }`}
+                                style={{ width: `${barPct}%` }}
+                              />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-[240px] overflow-y-auto obsidian-scroll pr-1">
+                  {weekdayPerformance.days.map((day) => {
+                    const hasPnl = Math.abs(day.netPnlDollar) > 0;
+                    const barPct = hasPnl
+                      ? Math.max(4, (Math.abs(day.netPnlDollar) / weekdayPerformance.maxAbsPnl) * 100)
+                      : 0;
                     return (
-                      <div key={sess.name} className="space-y-1">
+                      <div key={day.dayLabel} className="space-y-1">
                         <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            {/* Clean session name strictly without (N) count */}
-                            <div className="text-xs font-medium text-[#F4F4F5] truncate">
-                              {sess.name}
-                            </div>
-                            <div className="font-num text-[10px] text-zinc-500">
-                              {sess.count > 0
-                                ? `${wr.toFixed(0)}% WR · ${formatR(sess.totalR)}`
-                                : 'No closed trades'}
-                            </div>
+                          <div className="flex items-baseline gap-1.5 min-w-0">
+                            <span className="text-xs font-semibold text-[#F4F4F5] w-8 shrink-0">
+                              {day.dayLabel}
+                            </span>
+                            {day.isWeekend && (
+                              <span className="text-[10px] text-zinc-500 shrink-0">Wknd</span>
+                            )}
+                            <span className="font-num text-[10px] text-zinc-500 truncate">
+                              {day.tradeCount > 0
+                                ? `${day.tradeCount} ${day.tradeCount === 1 ? 'trade' : 'trades'} · ${day.winRatePercent.toFixed(0)}% WR`
+                                : 'No trades'}
+                            </span>
                           </div>
                           <span
                             className={`font-num text-xs font-semibold shrink-0 ${
-                              sess.pnl > 0
-                                ? 'text-emerald-400'
-                                : sess.pnl < 0
-                                ? 'text-rose-400'
+                              day.netPnlDollar > 0
+                                ? 'text-[#10B981]'
+                                : day.netPnlDollar < 0
+                                ? 'text-[#F43F5E]'
                                 : 'text-zinc-500'
                             }`}
                           >
-                            {formatMoney(sess.pnl, currency, privacyMode, { signed: true })}
+                            {formatMoney(day.netPnlDollar, currency, privacyMode, { signed: true })}
                           </span>
                         </div>
-                        <div className="h-1 w-full rounded-full bg-[#1D1D22] overflow-hidden">
+                        <div className="h-1 w-full rounded-full bg-[#22222A] overflow-hidden">
                           {barPct > 0 && (
                             <div
-                              className={`h-full rounded-full ${
-                                sess.pnl >= 0 ? 'bg-emerald-500' : 'bg-rose-500'
+                              className={`h-full rounded-full transition-all ${
+                                day.netPnlDollar >= 0 ? 'bg-[#10B981]' : 'bg-[#F43F5E]'
                               }`}
                               style={{ width: `${barPct}%` }}
                             />
@@ -1285,155 +2422,249 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                         </div>
                       </div>
                     );
-                  });
-                })()}
-              </div>
-            </div>
+                  })}
+                </div>
+              )}
+            </motion.div>
           </div>
         </div>
       )}
 
       {/* ==================== PSYCHOLOGY ==================== */}
       {subTab === 'PSYCHOLOGY' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-          {/* Left (5 cols): Rule Discipline & Psychology */}
-          <div className="lg:col-span-5 bento-card p-4 flex flex-col gap-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-[#F4F4F5]">
-                {t(lang, 'ruleDisciplinePsychology')}
-              </h3>
-              <div className="inline-flex rounded-full bg-[#1D1D22] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setPsychMode('RULE')}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
-                    psychMode === 'RULE'
-                      ? 'bg-[#F4F4F5] text-[#09090B]'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  Rule Check
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPsychMode('EMOTION')}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
-                    psychMode === 'EMOTION'
-                      ? 'bg-[#F4F4F5] text-[#09090B]'
-                      : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  Emotion Before
-                </button>
+        <div
+          key="psychology"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:flex-1 items-start"
+        >
+          {/* Left (5 cols): Rule Discipline & Psychology + Execution Grade vs. PnL */}
+          <div className="lg:col-span-5 flex flex-col gap-4">
+            <motion.div
+              {...bentoMotion(0.0)}
+              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col gap-3 h-fit"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[#F4F4F5]">
+                  {t(lang, 'ruleDisciplinePsychology')}
+                </h3>
+                <div className="inline-flex rounded-full bg-[#22222A] border border-white/[0.08] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setPsychMode('RULE')}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                      psychMode === 'RULE'
+                        ? 'bg-[#F4F4F5] text-[#09090B]'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Rule Check
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPsychMode('EMOTION')}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                      psychMode === 'EMOTION'
+                        ? 'bg-[#F4F4F5] text-[#09090B]'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    Emotion Before
+                  </button>
+                </div>
               </div>
-            </div>
 
-            {psychMode === 'RULE' ? (
-              <div className="space-y-2.5 flex-1 flex flex-col justify-between">
-                {psychology.rules.map((g) => {
-                  const wr = g.count > 0 ? (g.wins / g.count) * 100 : 0;
-                  const accentText =
-                    g.status === 'FULL'
-                      ? 'text-emerald-400'
-                      : g.status === 'PARTIAL'
-                      ? 'text-amber-400'
-                      : 'text-rose-400';
-                  const accentBar =
-                    g.status === 'FULL'
-                      ? 'bg-emerald-500'
-                      : g.status === 'PARTIAL'
-                      ? 'bg-amber-500'
-                      : 'bg-rose-500';
+              {psychMode === 'RULE' ? (
+                <div className="space-y-2">
+                  {psychology.rules.map((g) => {
+                    const wr = g.count > 0 ? (g.wins / g.count) * 100 : 0;
+                    const accentText =
+                      g.status === 'FULL'
+                        ? 'text-emerald-400'
+                        : g.status === 'PARTIAL'
+                        ? 'text-amber-400'
+                        : 'text-rose-400';
+                    const accentBar =
+                      g.status === 'FULL'
+                        ? 'bg-emerald-500'
+                        : g.status === 'PARTIAL'
+                        ? 'bg-amber-500'
+                        : 'bg-rose-500';
+
+                    return (
+                      <div
+                        key={g.status}
+                        className="rounded-2xl bg-[#22222A] border border-white/[0.08] p-3 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-xs font-semibold ${accentText}`}>
+                            {formatRuleCheckLabel(g.status)}
+                          </span>
+                          <span className="font-num text-[11px] text-zinc-400">
+                            {g.count} {g.count === 1 ? 'trade' : 'trades'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div
+                            className={`font-num text-base font-bold ${
+                              g.pnl > 0
+                                ? 'text-emerald-400'
+                                : g.pnl < 0
+                                ? 'text-rose-400'
+                                : 'text-[#F4F4F5]'
+                            }`}
+                          >
+                            {formatMoney(g.pnl, currency, privacyMode, { signed: true })}
+                          </div>
+                          <div className="font-num text-[11px] text-zinc-400">
+                            {wr.toFixed(0)}% WR · {formatR(g.totalR)}
+                          </div>
+                        </div>
+
+                        <div className="h-1.5 w-full rounded-full bg-[#111116] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${accentBar}`}
+                            style={{ width: `${wr}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : psychology.emotions.length === 0 ? (
+                <div className="flex-1 flex items-center justify-center py-6">
+                  <p className="text-xs text-zinc-500">No closed trades with emotions logged yet.</p>
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-[280px] overflow-y-auto obsidian-scroll pr-1">
+                  {psychology.emotions.map((em) => {
+                    const wr = em.count > 0 ? (em.wins / em.count) * 100 : 0;
+                    const barColor = em.pnl >= 0 ? 'bg-emerald-500' : 'bg-rose-500';
+                    return (
+                      <div
+                        key={em.emotion}
+                        className="rounded-2xl bg-[#22222A] border border-white/[0.08] p-3 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-semibold text-[#F4F4F5] truncate">
+                            {em.emotion}
+                          </span>
+                          <span className="font-num text-[11px] text-zinc-400 shrink-0">
+                            {em.count} {em.count === 1 ? 'trade' : 'trades'}
+                          </span>
+                        </div>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div
+                            className={`font-num text-base font-bold ${
+                              em.pnl > 0
+                                ? 'text-emerald-400'
+                                : em.pnl < 0
+                                ? 'text-rose-400'
+                                : 'text-[#F4F4F5]'
+                            }`}
+                          >
+                            {formatMoney(em.pnl, currency, privacyMode, { signed: true })}
+                          </div>
+                          <div className="font-num text-[11px] text-zinc-400">
+                            {wr.toFixed(0)}% WR · {formatR(em.totalR)}
+                          </div>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-[#111116] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${barColor}`}
+                            style={{ width: `${wr}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </motion.div>
+
+            {/* Execution Grade vs. PnL Bento Card */}
+            <motion.div
+              {...bentoMotion(0.07)}
+              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col gap-3 h-fit"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[#F4F4F5]">
+                  Execution Grade vs. PnL
+                </h3>
+                <span className="rounded-full bg-[#22222A] border border-white/[0.08] px-2.5 py-0.5 font-num text-[11px] font-semibold text-[#F4F4F5] shrink-0">
+                  ★ {gradePerformance.avgGrade.toFixed(1)} / 10
+                </span>
+              </div>
+
+              <div className="space-y-2.5 overflow-x-auto obsidian-scroll">
+                {gradePerformance.tiers.map((tier) => {
+                  const hasPnl = Math.abs(tier.netPnlDollar) > 0;
+                  const barPct = hasPnl
+                    ? Math.max(4, (Math.abs(tier.netPnlDollar) / gradePerformance.maxAbsPnl) * 100)
+                    : 0;
 
                   return (
-                    <div key={g.status} className="rounded-2xl bg-[#1D1D22]/70 p-3.5 space-y-2">
+                    <div key={tier.key} className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className={`text-xs font-semibold ${accentText}`}>
-                          {formatRuleCheckLabel(g.status)}
-                        </span>
-                        <span className="font-num text-[11px] text-zinc-400">
-                          {g.count} {g.count === 1 ? 'trade' : 'trades'}
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold shrink-0 ${tier.badgeClass}`}
+                          >
+                            {tier.badge}
+                          </span>
+                          <span className="font-num text-[10px] text-zinc-500 shrink-0">
+                            ({tier.range})
+                          </span>
+                          <span className="font-num text-[11px] text-zinc-400 truncate">
+                            {tier.tradeCount} {tier.tradeCount === 1 ? 'trade' : 'trades'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-baseline gap-2 shrink-0 font-num">
+                          <span className="text-[11px] text-zinc-400">
+                            {tier.tradeCount > 0
+                              ? `${tier.winRatePercent.toFixed(0)}% WR · ${formatR(tier.avgR)}`
+                              : '0% WR · 0.00R'}
+                          </span>
+                          <span
+                            className={`text-xs font-bold ${
+                              tier.netPnlDollar > 0
+                                ? 'text-[#10B981]'
+                                : tier.netPnlDollar < 0
+                                ? 'text-[#F43F5E]'
+                                : 'text-zinc-500'
+                            }`}
+                          >
+                            {formatMoney(tier.netPnlDollar, currency, privacyMode, {
+                              signed: true,
+                            })}
+                          </span>
+                        </div>
                       </div>
 
-                      <div className="flex items-baseline justify-between gap-2">
-                        <div
-                          className={`font-num text-lg font-bold ${
-                            g.pnl > 0
-                              ? 'text-emerald-400'
-                              : g.pnl < 0
-                              ? 'text-rose-400'
-                              : 'text-[#F4F4F5]'
-                          }`}
-                        >
-                          {formatMoney(g.pnl, currency, privacyMode, { signed: true })}
-                        </div>
-                        <div className="font-num text-[11px] text-zinc-400">
-                          {wr.toFixed(0)}% WR · {formatR(g.totalR)}
-                        </div>
-                      </div>
-
-                      <div className="h-1.5 w-full rounded-full bg-[#09090B] overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all ${accentBar}`}
-                          style={{ width: `${wr}%` }}
-                        />
+                      <div className="h-1 w-full rounded-full bg-[#22222A] overflow-hidden">
+                        {barPct > 0 && (
+                          <div
+                            className="h-full rounded-full transition-all"
+                            style={{
+                              width: `${barPct}%`,
+                              backgroundColor: tier.accent,
+                            }}
+                          />
+                        )}
                       </div>
                     </div>
                   );
                 })}
               </div>
-            ) : psychology.emotions.length === 0 ? (
-              <div className="flex-1 flex items-center justify-center py-8">
-                <p className="text-xs text-zinc-500">No closed trades with emotions logged yet.</p>
-              </div>
-            ) : (
-              <div className="space-y-2.5 max-h-[360px] overflow-y-auto pr-1">
-                {psychology.emotions.map((em) => {
-                  const wr = em.count > 0 ? (em.wins / em.count) * 100 : 0;
-                  const barColor = em.pnl >= 0 ? 'bg-emerald-500' : 'bg-rose-500';
-                  return (
-                    <div key={em.emotion} className="rounded-2xl bg-[#1D1D22]/70 p-3.5 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-[#F4F4F5] truncate">
-                          {em.emotion}
-                        </span>
-                        <span className="font-num text-[11px] text-zinc-400 shrink-0">
-                          {em.count} {em.count === 1 ? 'trade' : 'trades'}
-                        </span>
-                      </div>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <div
-                          className={`font-num text-base font-bold ${
-                            em.pnl > 0
-                              ? 'text-emerald-400'
-                              : em.pnl < 0
-                              ? 'text-rose-400'
-                              : 'text-[#F4F4F5]'
-                          }`}
-                        >
-                          {formatMoney(em.pnl, currency, privacyMode, { signed: true })}
-                        </div>
-                        <div className="font-num text-[11px] text-zinc-400">
-                          {wr.toFixed(0)}% WR · {formatR(em.totalR)}
-                        </div>
-                      </div>
-                      <div className="h-1.5 w-full rounded-full bg-[#09090B] overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all ${barColor}`}
-                          style={{ width: `${wr}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            </motion.div>
           </div>
 
-          {/* Right (7 cols): Monthly PnL Calendar (borderless empty cells, compact height) */}
-          <div className="lg:col-span-7 bento-card p-4 flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
+          {/* Right (7 cols): Monthly PnL Calendar (expands cleanly down to bottom margin) */}
+          <motion.div
+            {...bentoMotion(0.04)}
+            className="lg:col-span-7 rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col gap-3 lg:h-full lg:self-stretch"
+          >
+            <div className="flex items-center justify-between gap-2 shrink-0">
               <h3 className="text-sm font-semibold text-[#F4F4F5]">
                 {t(lang, 'monthlyPnlCalendar')}
               </h3>
@@ -1441,7 +2672,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                 <button
                   type="button"
                   onClick={() => shiftMonth(-1)}
-                  className="p-1.5 rounded-xl bg-[#1D1D22] text-zinc-400 hover:text-white cursor-pointer"
+                  className="p-1.5 rounded-xl bg-[#22222A] border border-white/[0.08] text-zinc-400 hover:text-white cursor-pointer"
                   aria-label="Previous month"
                 >
                   <ChevronLeft className="h-4 w-4" />
@@ -1452,7 +2683,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                 <button
                   type="button"
                   onClick={() => shiftMonth(1)}
-                  className="p-1.5 rounded-xl bg-[#1D1D22] text-zinc-400 hover:text-white cursor-pointer"
+                  className="p-1.5 rounded-xl bg-[#22222A] border border-white/[0.08] text-zinc-400 hover:text-white cursor-pointer"
                   aria-label="Next month"
                 >
                   <ChevronRight className="h-4 w-4" />
@@ -1460,27 +2691,29 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
               </div>
             </div>
 
-            <div className="grid grid-cols-7 gap-1.5 text-center">
+            <div className="grid grid-cols-7 gap-1.5 text-center shrink-0">
               {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((wd) => (
                 <div key={wd} className="text-[11px] font-medium text-zinc-500 py-0.5">
                   {wd}
                 </div>
               ))}
+            </div>
 
+            <div className="grid grid-cols-7 gap-1.5 text-center lg:flex-1 lg:auto-rows-fr">
               {calendarCells.map((cell, idx) => {
                 if (!cell) {
                   // Borderless empty leading pad cell
-                  return <div key={`pad_${idx}`} className="h-12 lg:h-[52px]" />;
+                  return <div key={`pad_${idx}`} className="min-h-[52px] lg:min-h-[72px] h-full" />;
                 }
                 const dayInfo = psychology.dayMap.get(cell.key);
                 const isSelected = selectedDayKey === cell.key;
 
                 if (!dayInfo) {
-                  // Borderless empty day cell
+                  // Subtle elevated empty day cell
                   return (
                     <div
                       key={cell.key}
-                      className="h-12 lg:h-[52px] flex flex-col items-center justify-center rounded-xl text-zinc-600"
+                      className="min-h-[52px] lg:min-h-[72px] h-full flex flex-col items-center justify-center rounded-xl bg-[#22222A]/60 border border-white/[0.08] text-zinc-500"
                     >
                       <span className="font-num text-xs">{cell.day}</span>
                     </div>
@@ -1495,18 +2728,18 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                     key={cell.key}
                     type="button"
                     onClick={() => setSelectedDayKey((cur) => (cur === cell.key ? null : cell.key))}
-                    className={`h-12 lg:h-[52px] flex flex-col items-center justify-center rounded-xl px-1 transition-colors cursor-pointer ${
+                    className={`min-h-[52px] lg:min-h-[72px] h-full flex flex-col items-center justify-center rounded-xl px-1 transition-colors cursor-pointer ${
                       isProfit
-                        ? 'bg-emerald-500/15 text-emerald-300'
+                        ? 'bg-emerald-500/15 border border-emerald-500/20 text-emerald-300'
                         : isLoss
-                        ? 'bg-rose-500/15 text-rose-300'
-                        : 'bg-[#1D1D22] text-zinc-300'
+                        ? 'bg-rose-500/15 border border-rose-500/20 text-rose-300'
+                        : 'bg-[#22222A] border border-white/[0.08] text-zinc-300'
                     } ${isSelected ? 'ring-1 ring-[#F4F4F5]' : ''}`}
                   >
-                    <span className="font-num text-[11px] opacity-80 leading-none">
+                    <span className="font-num text-xs opacity-80 leading-none">
                       {cell.day}
                     </span>
-                    <span className="font-num text-[10px] font-semibold truncate max-w-full mt-1 leading-none">
+                    <span className="font-num text-[11px] font-semibold truncate max-w-full mt-1 leading-none">
                       {formatMoney(dayInfo.pnl, currency, privacyMode, {
                         signed: true,
                         compact: true,
@@ -1518,7 +2751,13 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
             </div>
 
             {selectedDayKey && selectedDayInfo && (
-              <div className="pt-2.5 border-t border-white/[0.06] space-y-1.5">
+              <motion.div
+                key={selectedDayKey}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.2, ease: BENTO_EASE }}
+                className="pt-2.5 border-t border-white/[0.06] space-y-1.5"
+              >
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-num text-zinc-400">{selectedDayKey}</span>
                   <span
@@ -1529,11 +2768,11 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                     {formatMoney(selectedDayInfo.pnl, currency, privacyMode, { signed: true })}
                   </span>
                 </div>
-                <div className="divide-y divide-white/[0.05] max-h-32 overflow-y-auto">
+                <div className="divide-y divide-white/[0.05] max-h-32 overflow-y-auto obsidian-scroll">
                   {selectedDayInfo.trades.map((tr) => (
                     <div key={tr.id} className="flex items-center justify-between py-1.5 text-xs">
                       <div className="flex items-center gap-2">
-                        <span className="font-num text-zinc-500">#{tr.tradeNumber}</span>
+                        <TradeNumberBadge number={tr.tradeNumber} size="xs" />
                         <span className="font-num font-semibold text-[#F4F4F5]">{tr.pair}</span>
                         <span className="text-zinc-500">{tr.status}</span>
                       </div>
@@ -1547,9 +2786,9 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                     </div>
                   ))}
                 </div>
-              </div>
+              </motion.div>
             )}
-          </div>
+          </motion.div>
         </div>
       )}
 

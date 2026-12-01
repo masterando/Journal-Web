@@ -19,6 +19,7 @@ import {
 import { formatMoney, toDateTimeLocalInput } from '../utils/format';
 import { formatRuleCheckLabel } from '../utils/i18n';
 import { uid } from '../utils/storage';
+import { TradeNumberBadge } from './TradeNumberBadge';
 
 interface TradeFormModalProps {
   isOpen: boolean;
@@ -326,25 +327,32 @@ export function TradeFormModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-5"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-md p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-2xl max-h-[92vh] flex flex-col rounded-3xl bg-[#141417] border border-white/[0.08] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-[420px] max-h-[92vh] flex flex-col rounded-3xl bg-[#1A1A20] border border-[#2A2A32] shadow-2xl shadow-black/60 overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-white/[0.06]">
+        <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.07]">
           <div>
-            <h2 className="text-base font-semibold text-[#F4F4F5]">
-              {isEdit ? `Edit #${editingTrade?.tradeNumber}` : `Log ${marketType === 'FUTURE' ? 'Future' : 'Spot'} Trade`}
+            <h2 className="text-base font-semibold text-[#F4F4F5] flex items-center gap-2">
+              {isEdit && editingTrade ? (
+                <>
+                  <span>Edit Trade</span>
+                  <TradeNumberBadge number={editingTrade.tradeNumber} size="sm" />
+                </>
+              ) : (
+                `Log ${marketType === 'FUTURE' ? 'Future' : 'Spot'} Trade`
+              )}
             </h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
+            <p className="text-xs text-zinc-400 mt-0.5">
               Step {step} of 3 · {step === 1 ? 'Setup & Risk' : step === 2 ? 'Plan & Chart' : 'Outcome'}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl bg-[#1D1D22] text-zinc-400 hover:text-white cursor-pointer"
+            className="p-2 rounded-xl bg-[#22222A] text-zinc-400 hover:text-white cursor-pointer"
             aria-label="Close modal"
           >
             <X className="h-4 w-4" />
@@ -352,7 +360,7 @@ export function TradeFormModal({
         </div>
 
         {/* 3-Step Switcher */}
-        <div className="grid grid-cols-3 gap-1.5 px-5 sm:px-6 pt-4">
+        <div className="grid grid-cols-3 gap-1.5 px-4 pt-3.5">
           {[
             { num: 1 as const, label: '1. Setup & Risk' },
             { num: 2 as const, label: '2. Plan & Chart' },
@@ -365,10 +373,10 @@ export function TradeFormModal({
                 setErrorMsg('');
                 setStep(item.num);
               }}
-              className={`py-2 px-2 rounded-xl text-xs font-medium transition-colors whitespace-nowrap truncate cursor-pointer ${
+              className={`py-2 px-1.5 rounded-xl text-[11px] font-medium transition-colors whitespace-nowrap truncate cursor-pointer ${
                 step === item.num
                   ? 'bg-[#F4F4F5] text-[#09090B]'
-                  : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                  : 'bg-[#22222A] text-zinc-400 hover:text-zinc-200'
               }`}
             >
               {item.label}
@@ -377,7 +385,7 @@ export function TradeFormModal({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5 space-y-4">
+        <div className="flex-1 overflow-y-auto obsidian-scroll px-4 py-4 space-y-3.5">
           {errorMsg && (
             <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 px-4 py-2.5 text-xs text-rose-400">
               {errorMsg}
@@ -479,43 +487,43 @@ export function TradeFormModal({
               </div>
 
               {/* Prices */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Entry Price *</label>
+                  <label className="block text-[11px] text-zinc-400 mb-1 truncate">Entry Price *</label>
                   <input
                     type="number"
                     step="any"
                     value={entryPrice}
                     onChange={(e) => setEntryPrice(e.target.value)}
                     placeholder="0.00"
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                    className="obsidian-input font-num w-full px-2.5 py-2 text-xs"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Stop Loss</label>
+                  <label className="block text-[11px] text-zinc-400 mb-1 truncate">Stop Loss</label>
                   <input
                     type="number"
                     step="any"
                     value={stopLossPrice}
                     onChange={(e) => setStopLossPrice(e.target.value)}
                     placeholder="0.00"
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                    className="obsidian-input font-num w-full px-2.5 py-2 text-xs"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Take Profit</label>
+                  <label className="block text-[11px] text-zinc-400 mb-1 truncate">Take Profit</label>
                   <input
                     type="number"
                     step="any"
                     value={takeProfitPrice}
                     onChange={(e) => setTakeProfitPrice(e.target.value)}
                     placeholder="0.00"
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                    className="obsidian-input font-num w-full px-2.5 py-2 text-xs"
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div className={marketType === 'FUTURE' ? 'grid grid-cols-2 gap-2.5' : 'space-y-3'}>
                 <div>
                   <label className="block text-xs text-zinc-400 mb-1.5">Risk % (RPT)</label>
                   <input
@@ -523,7 +531,7 @@ export function TradeFormModal({
                     step="0.1"
                     value={riskPercent}
                     onChange={(e) => setRiskPercent(e.target.value)}
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                    className="obsidian-input font-num w-full px-3 py-2 text-sm"
                   />
                 </div>
                 {marketType === 'FUTURE' && (
@@ -534,23 +542,24 @@ export function TradeFormModal({
                       step="1"
                       value={leverage}
                       onChange={(e) => setLeverage(e.target.value)}
-                      className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                      className="obsidian-input font-num w-full px-3 py-2 text-sm"
                     />
                   </div>
                 )}
-                <div className={marketType === 'SPOT' ? 'sm:col-span-2' : ''}>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Open Time</label>
-                  <input
-                    type="datetime-local"
-                    value={openTimeStr}
-                    onChange={(e) => setOpenTimeStr(e.target.value)}
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-xs"
-                  />
-                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1.5">Open Time</label>
+                <input
+                  type="datetime-local"
+                  value={openTimeStr}
+                  onChange={(e) => setOpenTimeStr(e.target.value)}
+                  className="obsidian-input font-num w-full px-3 py-2 text-xs"
+                />
               </div>
 
               {/* Live Risk Summary */}
-              <div className="grid grid-cols-3 gap-2.5 rounded-2xl bg-[#09090B] border border-white/[0.06] p-3.5">
+              <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[#111116] border border-white/[0.06] p-3">
                 <div>
                   <div className="text-[11px] text-zinc-500">Position Size</div>
                   <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
@@ -943,11 +952,11 @@ export function TradeFormModal({
         </div>
 
         {/* Footer Controls */}
-        <div className="flex items-center justify-between gap-3 px-5 sm:px-6 py-4 border-t border-white/[0.06]">
+        <div className="flex items-center justify-between gap-2.5 px-4 py-3.5 border-t border-white/[0.07]">
           <button
             type="button"
             onClick={() => (step > 1 ? setStep((s) => (s - 1) as 1 | 2 | 3) : onClose())}
-            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#1D1D22] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[#22222A] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
             {step === 1 ? 'Cancel' : 'Back'}
@@ -958,7 +967,7 @@ export function TradeFormModal({
               <button
                 type="button"
                 onClick={() => setStep((s) => (s + 1) as 1 | 2 | 3)}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#1D1D22] text-xs font-semibold text-[#F4F4F5] hover:bg-[#27272F] cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[#22222A] text-xs font-semibold text-[#F4F4F5] hover:bg-[#2A2A34] cursor-pointer"
               >
                 Next
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -967,7 +976,7 @@ export function TradeFormModal({
             <button
               type="button"
               onClick={handleSubmit}
-              className="px-5 py-2.5 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white transition-colors cursor-pointer"
+              className="px-4 py-2 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white transition-colors cursor-pointer"
             >
               {isEdit ? 'Save Changes' : 'Save Trade'}
             </button>

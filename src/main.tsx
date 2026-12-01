@@ -2,6 +2,9 @@ import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { initObsidianScroll } from './utils/obsidianScroll';
+
+initObsidianScroll();
 
 interface ErrorBoundaryState {
   hasError: boolean;

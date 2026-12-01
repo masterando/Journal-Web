@@ -116,6 +116,7 @@ export interface JournalSettings {
   scalpRiskPercent: number;
   scalpLeverage: number;
   scalpChecklistItems: string[];
+  showScalpShortcut: boolean;
   defaultMakerFeePct: number;
   defaultTakerFeePct: number;
   autoFillFeeOnClose: boolean;

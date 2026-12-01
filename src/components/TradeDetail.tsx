@@ -33,6 +33,7 @@ import { formatRuleCheckLabel } from '../utils/i18n';
 import { fetchLivePrice } from '../utils/livePrices';
 import { uid } from '../utils/storage';
 import { AiCoachModal } from './AiCoachModal';
+import { TradeNumberBadge } from './TradeNumberBadge';
 
 interface TradeDetailProps {
   trade: Trade;
@@ -423,7 +424,7 @@ export function TradeDetail({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="font-num text-xs text-zinc-500">#{trade.tradeNumber}</span>
+              <TradeNumberBadge number={trade.tradeNumber} size="sm" />
               <h1 className="font-num text-2xl font-bold text-[#F4F4F5]">{trade.pair}</h1>
               <span
                 className={`text-xs font-semibold ${
@@ -882,8 +883,11 @@ export function TradeDetail({
       {activeAction === 'MTM' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
           <div className="w-full max-w-sm rounded-3xl bg-[#141417] border border-white/[0.08] p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-[#F4F4F5]">Log MTM Snapshot</h3>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <h3 className="text-base font-semibold text-[#F4F4F5] truncate">Log MTM Snapshot</h3>
+                <TradeNumberBadge number={trade.tradeNumber} size="sm" />
+              </div>
               <button
                 type="button"
                 onClick={handleFetchMtmLive}
@@ -952,7 +956,10 @@ export function TradeDetail({
       {activeAction === 'PARTIAL' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
           <div className="w-full max-w-sm rounded-3xl bg-[#141417] border border-white/[0.08] p-6 space-y-4">
-            <h3 className="text-base font-semibold text-[#F4F4F5]">Log Partial TP</h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-semibold text-[#F4F4F5]">Log Partial TP</h3>
+              <TradeNumberBadge number={trade.tradeNumber} size="sm" />
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs text-zinc-400 mb-1.5">Label</label>
@@ -1030,7 +1037,10 @@ export function TradeDetail({
       {activeAction === 'CLOSE' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-3xl bg-[#141417] border border-white/[0.08] p-6 space-y-4">
-            <h3 className="text-base font-semibold text-[#F4F4F5]">Quick Close Position</h3>
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-semibold text-[#F4F4F5]">Quick Close Position</h3>
+              <TradeNumberBadge number={trade.tradeNumber} size="sm" />
+            </div>
             <div className="grid grid-cols-4 gap-1.5">
               {(['TP', 'SL', 'BEP', 'CLOSE'] as TradeStatus[]).map((st) => (
                 <button
@@ -1145,7 +1155,11 @@ export function TradeDetail({
       {activeAction === 'DELETE' && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
           <div className="w-full max-w-sm rounded-3xl bg-[#141417] border border-white/[0.08] p-6 space-y-4">
-            <h3 className="text-base font-semibold text-[#F4F4F5]">Delete Trade #{trade.tradeNumber}?</h3>
+            <h3 className="text-base font-semibold text-[#F4F4F5] flex items-center gap-1.5">
+              <span>Delete Trade</span>
+              <TradeNumberBadge number={trade.tradeNumber} size="sm" />
+              <span>?</span>
+            </h3>
             <p className="text-xs text-zinc-400">
               This will permanently remove {trade.pair} along with its MTM snapshots and partial exit history.
             </p>
@@ -1171,7 +1185,13 @@ export function TradeDetail({
 
       <AiCoachModal
         isOpen={aiReviewOpen}
-        title={`AI Trade Review · #${trade.tradeNumber} ${trade.pair}`}
+        title={
+          <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+            <span className="shrink-0">AI Trade Review ·</span>
+            <TradeNumberBadge number={trade.tradeNumber} size="sm" />
+            <span className="truncate">{trade.pair}</span>
+          </span>
+        }
         subtitle={`${trade.marketType} ${trade.side} · ${trade.status}`}
         styleLabel={data.settings.aiCoachStyle || 'BALANCED'}
         attachedChartsCount={attachedChartsCount}

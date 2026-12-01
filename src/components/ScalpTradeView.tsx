@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import { ArrowLeft, Check, Zap } from 'lucide-react';
 import { JournalDataV9, RuleCheckStatus, Trade, TradeSide } from '../types/journal';
 import { calculatePositionSizing, getAccountBalance, getMainAccount } from '../utils/calculations';
@@ -13,7 +14,14 @@ interface ScalpTradeViewProps {
   onLogScalpTrade: (trade: Trade) => void;
 }
 
-const SCALP_QUICK_PAIRS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'BNBUSDT', 'DOGEUSDT'];
+const SCALP_QUICK_PAIRS = [
+  { label: 'BTC', value: 'BTCUSDT' },
+  { label: 'ETH', value: 'ETHUSDT' },
+  { label: 'SOL', value: 'SOLUSDT' },
+  { label: 'XRP', value: 'XRPUSDT' },
+  { label: 'BNB', value: 'BNBUSDT' },
+  { label: 'DOGE', value: 'DOGEUSDT' },
+];
 
 export function ScalpTradeView({
   data,
@@ -36,6 +44,16 @@ export function ScalpTradeView({
   const [stopLossPrice, setStopLossPrice] = useState('');
   const [takeProfitPrice, setTakeProfitPrice] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onBack();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [onBack]);
 
   const allChecked = checklistItems.length > 0 && checkedIndices.length === checklistItems.length;
 
@@ -137,14 +155,29 @@ export function ScalpTradeView({
   };
 
   return (
-    <div className="min-h-screen bg-[#09090B] text-[#F4F4F5] px-4 py-4 sm:py-6">
-      <div className="mx-auto max-w-md space-y-2.5">
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.18 }}
+      onClick={onBack}
+      role="dialog"
+      aria-modal="true"
+      aria-label={t(lang, 'scalpTrade')}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-md text-[#F4F4F5]"
+    >
+      <motion.div
+        initial={{ opacity: 0, scale: 0.97, y: 10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[380px] max-h-[90vh] overflow-y-auto obsidian-scroll rounded-3xl bg-[#121216]/95 border border-white/70 shadow-2xl shadow-black/70 p-3.5 space-y-2.5"
+      >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 pb-0.5">
           <button
             type="button"
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#141417] border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1A1A20] border border-white/[0.10] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             {t(lang, 'back')}
@@ -161,8 +194,8 @@ export function ScalpTradeView({
         </div>
 
         {/* Asset Pair + Compact LONG | SHORT Toggle + Quick Pair Chips */}
-        <div className="bento-card p-3.5 space-y-3">
-          <div className="flex items-end gap-2.5">
+        <div className="rounded-2xl bg-[#1A1A20] border border-white/[0.10] p-3 space-y-2.5">
+          <div className="flex items-end gap-2">
             <div className="flex-1 min-w-0">
               <label className="block text-[11px] text-zinc-400 mb-1">
                 {t(lang, 'assetPair')} *
@@ -172,7 +205,7 @@ export function ScalpTradeView({
                 value={pair}
                 onChange={(e) => setPair(e.target.value.toUpperCase())}
                 placeholder="BTCUSDT"
-                className="obsidian-input font-num w-full px-3 py-2 text-sm font-semibold uppercase"
+                className="obsidian-input font-num w-full px-2.5 py-2 text-sm font-semibold uppercase"
               />
             </div>
 
@@ -182,7 +215,7 @@ export function ScalpTradeView({
                 <button
                   type="button"
                   onClick={() => setSide('LONG')}
-                  className={`px-3 h-full rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`px-2.5 h-full rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
                     side === 'LONG' ? 'bg-emerald-500/20 text-emerald-400' : 'text-zinc-400'
                   }`}
                 >
@@ -191,7 +224,7 @@ export function ScalpTradeView({
                 <button
                   type="button"
                   onClick={() => setSide('SHORT')}
-                  className={`px-3 h-full rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`px-2.5 h-full rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
                     side === 'SHORT' ? 'bg-rose-500/20 text-rose-400' : 'text-zinc-400'
                   }`}
                 >
@@ -202,26 +235,26 @@ export function ScalpTradeView({
           </div>
 
           {/* Quick Pair Chips */}
-          <div className="flex flex-wrap gap-1.5">
+          <div className="grid grid-cols-6 gap-1">
             {SCALP_QUICK_PAIRS.map((p) => (
               <button
-                key={p}
+                key={p.value}
                 type="button"
-                onClick={() => setPair(p)}
-                className={`px-2.5 py-1 rounded-full font-num text-[11px] font-medium transition-colors cursor-pointer ${
-                  pair === p
+                onClick={() => setPair(p.value)}
+                className={`py-1 rounded-full font-num text-[11px] font-medium text-center transition-colors cursor-pointer ${
+                  pair === p.value
                     ? 'bg-[#F4F4F5] text-[#09090B]'
                     : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
                 }`}
               >
-                {p}
+                {p.label}
               </button>
             ))}
           </div>
         </div>
 
         {/* Dynamic Pre-Scalp Check with Frosted Done Overlay */}
-        <div className="bento-card p-3.5 space-y-2">
+        <div className="rounded-2xl bg-[#1A1A20] border border-white/[0.10] p-3 space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="text-xs font-semibold text-[#F4F4F5]">{t(lang, 'preScalpCheck')}</h2>
@@ -283,7 +316,7 @@ export function ScalpTradeView({
               <button
                 type="button"
                 onClick={() => setCheckedIndices([])}
-                className="absolute inset-0 flex flex-col items-center justify-center bg-[#141417]/55 backdrop-blur-md cursor-pointer transition-opacity"
+                className="absolute inset-0 flex flex-col items-center justify-center bg-[#1A1A20]/60 backdrop-blur-md cursor-pointer transition-opacity"
                 title="Click to reset Pre-Scalp Check"
               >
                 <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-500/35 text-emerald-300 text-xs font-semibold">
@@ -297,10 +330,10 @@ export function ScalpTradeView({
         </div>
 
         {/* Prices + Live Calculations */}
-        <div className="bento-card p-3.5 space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className="rounded-2xl bg-[#1A1A20] border border-white/[0.10] p-3 space-y-2.5">
+          <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="block text-[11px] text-zinc-400 mb-1">
+              <label className="block text-[11px] text-zinc-400 mb-1 truncate">
                 {t(lang, 'entryPrice')} *
               </label>
               <input
@@ -309,11 +342,11 @@ export function ScalpTradeView({
                 value={entryPrice}
                 onChange={(e) => setEntryPrice(e.target.value)}
                 placeholder="0.00"
-                className="obsidian-input font-num w-full px-3 py-2 text-sm"
+                className="obsidian-input font-num w-full px-2.5 py-2 text-xs"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-400 mb-1">
+              <label className="block text-[11px] text-zinc-400 mb-1 truncate">
                 {t(lang, 'stopLoss')} *
               </label>
               <input
@@ -322,11 +355,11 @@ export function ScalpTradeView({
                 value={stopLossPrice}
                 onChange={(e) => setStopLossPrice(e.target.value)}
                 placeholder="0.00"
-                className="obsidian-input font-num w-full px-3 py-2 text-sm"
+                className="obsidian-input font-num w-full px-2.5 py-2 text-xs"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-zinc-400 mb-1">
+              <label className="block text-[11px] text-zinc-400 mb-1 truncate">
                 {t(lang, 'takeProfit')}
               </label>
               <input
@@ -335,13 +368,13 @@ export function ScalpTradeView({
                 value={takeProfitPrice}
                 onChange={(e) => setTakeProfitPrice(e.target.value)}
                 placeholder="0.00"
-                className="obsidian-input font-num w-full px-3 py-2 text-sm"
+                className="obsidian-input font-num w-full px-2.5 py-2 text-xs"
               />
             </div>
           </div>
 
           {/* Live Position Size, Est. R:R, Risk $ */}
-          <div className="grid grid-cols-3 gap-2.5 rounded-xl bg-[#09090B] border border-white/[0.06] p-3">
+          <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#09090B] border border-white/[0.06] p-2.5">
             <div className="min-w-0">
               <div className="text-[11px] text-zinc-500">{t(lang, 'positionSize')}</div>
               <div className="font-num text-sm font-bold text-[#F4F4F5] mt-0.5 truncate">
@@ -390,7 +423,7 @@ export function ScalpTradeView({
             {t(lang, 'logScalpTrade')}
           </button>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

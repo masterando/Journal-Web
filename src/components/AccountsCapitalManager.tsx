@@ -471,7 +471,7 @@ export function AccountsCapitalManager({
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-xl max-h-[88vh] overflow-y-auto rounded-3xl bg-[#09090B] border border-white/[0.1] p-5 sm:p-6 shadow-2xl">
+      <div className="w-full max-w-xl max-h-[88vh] overflow-y-auto obsidian-scroll rounded-3xl bg-[#09090B] border border-white/[0.1] p-5 sm:p-6 shadow-2xl">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#1D1D22] text-[#F4F4F5]">

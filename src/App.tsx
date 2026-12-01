@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { AccountsCapitalManager } from './components/AccountsCapitalManager';
 import { CloudBackupModal } from './components/CloudBackupModal';
+import { JournalLogo } from './components/JournalLogo';
 import { MarketTab } from './components/MarketTab';
 import { RecapTab } from './components/RecapTab';
 import { RiskLockModal } from './components/RiskLockModal';
@@ -44,26 +45,6 @@ import { loadJournalData, saveJournalData, uid } from './utils/storage';
 
 const PRIVACY_KEY = 'journal_obsidian_privacy_mode';
 const AUTO_SYNC_KEY = 'journal_obsidian_auto_cloud_sync';
-
-function JournalAppIcon() {
-  return (
-    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-[#1D1D22] border border-white/[0.08]">
-      <svg
-        viewBox="0 0 24 24"
-        className="h-4.5 w-4.5 text-[#F4F4F5]"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.1"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M5 17L10 12L13.5 15.5L19 8" />
-        <path d="M15.5 8H19V11.5" />
-      </svg>
-    </div>
-  );
-}
 
 export default function App() {
   const [data, setData] = useState<JournalDataV9>(() => loadJournalData());
@@ -428,33 +409,22 @@ export default function App() {
     );
   }
 
-  // Full-screen ScalpTrade View
-  if (scalpOpen) {
-    return (
-      <ScalpTradeView
-        data={data}
-        privacyMode={privacyMode}
-        onBack={() => setScalpOpen(false)}
-        onLogScalpTrade={handleLogScalpTrade}
-      />
-    );
-  }
-
   const formattedBalance = formatMoney(totalBalance, data.settings.displayCurrency, privacyMode);
   const futureLocked = riskStatus.futureBreaches.length > 0;
+  const showScalpShortcut = data.settings.showScalpShortcut !== false;
 
   return (
     <div className="min-h-screen bg-[#09090B] text-[#F4F4F5] flex">
       {/* Desktop Left Sidebar (EXACTLY 4 tabs + ScalpTrade — NO extra tabs) */}
-      <aside className="hidden md:flex md:flex-col md:w-52 md:fixed md:inset-y-0 md:left-0 bg-[#09090B] border-r border-white/[0.07] px-3 py-5 z-30">
+      <aside className="hidden md:flex md:flex-col md:w-[228px] md:shrink-0 md:fixed md:inset-y-0 md:left-0 bg-[#141418] border-r border-white/[0.10] px-3 py-5 z-30">
         {/* Brand + Compact Balance Pill underneath (NO Equity label, NO pulsing dot) */}
         <div className="flex items-start gap-2.5 px-1.5 mb-6">
-          <JournalAppIcon />
+          <JournalLogo size={32} />
           <div className="min-w-0">
             <div className="text-base font-bold tracking-tight text-[#F4F4F5] leading-tight">
               Journal
             </div>
-            <div className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#141417] border border-white/[0.08] font-num text-xs font-semibold text-zinc-200">
+            <div className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#1C1C23] border border-white/[0.10] font-num text-xs font-semibold text-zinc-200">
               {formattedBalance}
             </div>
           </div>
@@ -467,8 +437,8 @@ export default function App() {
             onClick={() => setActiveTab('RULES')}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
               activeTab === 'RULES'
-                ? 'bg-[#141417] text-[#F4F4F5] border border-white/[0.08]'
-                : 'text-zinc-400 hover:text-[#F4F4F5] hover:bg-white/[0.03] border border-transparent'
+                ? 'bg-[#23232B] text-white border border-white/[0.10]'
+                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
             }`}
           >
             <CheckSquare className="h-4 w-4 shrink-0" />
@@ -483,8 +453,8 @@ export default function App() {
             }}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
               activeTab === 'FUTURE'
-                ? 'bg-[#141417] text-[#F4F4F5] border border-white/[0.08]'
-                : 'text-zinc-400 hover:text-[#F4F4F5] hover:bg-white/[0.03] border border-transparent'
+                ? 'bg-[#23232B] text-white border border-white/[0.10]'
+                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
             }`}
           >
             <CandlestickChart className="h-4 w-4 shrink-0" />
@@ -492,20 +462,22 @@ export default function App() {
           </button>
 
           {/* Center ScalpTrade Action */}
-          <div className="py-1.5">
-            <button
-              type="button"
-              onClick={handleOpenScalp}
-              className={`w-full flex items-center justify-start gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
-                futureLocked
-                  ? 'bg-[#1D1D22] text-zinc-500 opacity-65'
-                  : 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
-              }`}
-            >
-              <Zap className="h-4 w-4 fill-current shrink-0" />
-              <span>{t(lang, 'scalpTrade')}</span>
-            </button>
-          </div>
+          {showScalpShortcut && (
+            <div className="py-1.5">
+              <button
+                type="button"
+                onClick={handleOpenScalp}
+                className={`w-full flex items-center justify-start gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
+                  futureLocked
+                    ? 'bg-[#1D1D22] text-zinc-500 opacity-65'
+                    : 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
+                }`}
+              >
+                <Zap className="h-4 w-4 fill-current shrink-0" />
+                <span>{t(lang, 'scalpTrade')}</span>
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -515,8 +487,8 @@ export default function App() {
             }}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
               activeTab === 'SPOT'
-                ? 'bg-[#141417] text-[#F4F4F5] border border-white/[0.08]'
-                : 'text-zinc-400 hover:text-[#F4F4F5] hover:bg-white/[0.03] border border-transparent'
+                ? 'bg-[#23232B] text-white border border-white/[0.10]'
+                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
             }`}
           >
             <Coins className="h-4 w-4 shrink-0" />
@@ -528,8 +500,8 @@ export default function App() {
             onClick={() => setActiveTab('RECAP')}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
               activeTab === 'RECAP'
-                ? 'bg-[#141417] text-[#F4F4F5] border border-white/[0.08]'
-                : 'text-zinc-400 hover:text-[#F4F4F5] hover:bg-white/[0.03] border border-transparent'
+                ? 'bg-[#23232B] text-white border border-white/[0.10]'
+                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
             }`}
           >
             <BarChart3 className="h-4 w-4 shrink-0" />
@@ -537,120 +509,123 @@ export default function App() {
           </button>
         </nav>
 
-        {/* Bottom Google Account Card + Utility Icons on Desktop Sidebar */}
-        <div className="pt-3 border-t border-white/[0.06] space-y-2">
-          {authUser ? (
-            <button
-              type="button"
-              onClick={() => setSettingsSubPage('HOME')}
-              className="w-full rounded-xl bg-[#141417] border border-white/[0.08] p-2.5 flex items-center gap-2.5 text-left hover:bg-[#18181C] hover:border-white/[0.12] transition-colors cursor-pointer"
-              title="Open Cloud Sync & Settings"
-            >
-              {authUser.photoURL ? (
-                <img
-                  src={authUser.photoURL}
-                  alt={authUser.displayName ?? 'Google Account'}
-                  referrerPolicy="no-referrer"
-                  className="w-7 h-7 rounded-full object-cover shrink-0 border border-white/[0.1]"
-                />
-              ) : (
-                <div className="w-7 h-7 rounded-full bg-[#1D1D22] border border-white/[0.1] flex items-center justify-center text-[11px] font-semibold text-zinc-200 shrink-0">
-                  {(authUser.displayName ?? authUser.email ?? 'U').slice(0, 1).toUpperCase()}
-                </div>
-              )}
-              <div className="min-w-0 flex-1">
-                <div className="text-xs font-medium text-zinc-100 truncate leading-tight">
-                  {authUser.displayName || 'Google Account'}
-                </div>
-                <div className="text-[10px] text-zinc-400 truncate mt-0.5 leading-tight">
-                  {authUser.email || 'Cloud Sync connected'}
-                </div>
-              </div>
-              <span
-                className="h-2 w-2 rounded-full bg-emerald-400 shrink-0"
-                title={autoCloudSync ? 'Cloud Sync active' : 'Signed in'}
-              />
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={sidebarSigningIn}
-              onClick={async () => {
-                setSidebarSigningIn(true);
-                setSyncError(null);
-                try {
-                  await handleSignInGoogle();
-                } catch (err) {
-                  const message = err instanceof Error ? err.message : 'Google sign-in failed.';
-                  if (!message.includes('popup-closed-by-user')) {
-                    setSyncError(message);
-                    setSettingsSubPage('HOME');
-                  }
-                } finally {
-                  setSidebarSigningIn(false);
-                }
-              }}
-              className="w-full rounded-xl bg-[#141417] border border-white/[0.08] p-2.5 flex items-center gap-2.5 text-left hover:bg-[#18181C] hover:border-white/[0.12] disabled:opacity-60 transition-colors cursor-pointer"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                className="h-4 w-4 shrink-0"
-                aria-hidden="true"
+        {/* Unified Bottom Google Account + Privacy Eye + Settings Box on Desktop Sidebar */}
+        <div className="pt-3 border-t border-white/[0.08]">
+          <div className="w-full rounded-xl bg-[#1C1C23] border border-white/[0.10] px-2.5 py-2 flex items-center justify-between gap-2">
+            {authUser ? (
+              <button
+                type="button"
+                onClick={() => setSettingsSubPage('HOME')}
+                className="flex items-center gap-2 flex-1 min-w-0 text-left hover:opacity-90 transition-opacity cursor-pointer"
+                title="Open Cloud Sync & Settings"
               >
-                <path
-                  fill="#EA4335"
-                  d="M12 5.04c1.68 0 3.19.58 4.38 1.71l3.28-3.28C17.68 1.62 15.08.6 12 .6 7.45.6 3.53 3.21 1.64 7.01l3.82 2.96C6.37 7.12 8.96 5.04 12 5.04z"
-                />
-                <path
-                  fill="#4285F4"
-                  d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-1.99 3.72-4.93 3.72-8.69z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.46 14.03a6.94 6.94 0 0 1 0-4.06L1.64 7.01a11.4 11.4 0 0 0 0 9.98l3.82-2.96z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 23.4c3.24 0 5.95-1.07 7.94-2.91l-3.7-2.87c-1.07.72-2.45 1.15-4.24 1.15-3.04 0-5.63-2.08-6.54-4.93l-3.82 2.96C3.53 20.79 7.45 23.4 12 23.4z"
-                />
-              </svg>
-              <span className="text-xs font-medium text-zinc-200 truncate">
-                {sidebarSigningIn ? 'Signing in...' : 'Sign in with Google'}
-              </span>
-            </button>
-          )}
+                {authUser.photoURL ? (
+                  <img
+                    src={authUser.photoURL}
+                    alt={authUser.displayName ?? 'Google Account'}
+                    referrerPolicy="no-referrer"
+                    className="w-6 h-6 rounded-full object-cover shrink-0 border border-white/[0.1]"
+                  />
+                ) : (
+                  <div className="w-6 h-6 rounded-full bg-[#1D1D22] border border-white/[0.1] flex items-center justify-center text-[10px] font-semibold text-zinc-200 shrink-0">
+                    {(authUser.displayName ?? authUser.email ?? 'U').slice(0, 1).toUpperCase()}
+                  </div>
+                )}
+                <span className="text-xs font-medium text-zinc-100 truncate min-w-0">
+                  {authUser.displayName || 'Google Account'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={sidebarSigningIn}
+                onClick={async () => {
+                  setSidebarSigningIn(true);
+                  setSyncError(null);
+                  try {
+                    await handleSignInGoogle();
+                  } catch (err) {
+                    const message = err instanceof Error ? err.message : 'Google sign-in failed.';
+                    if (!message.includes('popup-closed-by-user')) {
+                      setSyncError(message);
+                      setSettingsSubPage('HOME');
+                    }
+                  } finally {
+                    setSidebarSigningIn(false);
+                  }
+                }}
+                className="flex items-center gap-2 flex-1 min-w-0 text-left hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer"
+                title="Sign in with Google"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 shrink-0"
+                  aria-hidden="true"
+                >
+                  <path
+                    fill="#EA4335"
+                    d="M12 5.04c1.68 0 3.19.58 4.38 1.71l3.28-3.28C17.68 1.62 15.08.6 12 .6 7.45.6 3.53 3.21 1.64 7.01l3.82 2.96C6.37 7.12 8.96 5.04 12 5.04z"
+                  />
+                  <path
+                    fill="#4285F4"
+                    d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-1.99 3.72-4.93 3.72-8.69z"
+                  />
+                  <path
+                    fill="#FBBC05"
+                    d="M5.46 14.03a6.94 6.94 0 0 1 0-4.06L1.64 7.01a11.4 11.4 0 0 0 0 9.98l3.82-2.96z"
+                  />
+                  <path
+                    fill="#34A853"
+                    d="M12 23.4c3.24 0 5.95-1.07 7.94-2.91l-3.7-2.87c-1.07.72-2.45 1.15-4.24 1.15-3.04 0-5.63-2.08-6.54-4.93l-3.82 2.96C3.53 20.79 7.45 23.4 12 23.4z"
+                  />
+                </svg>
+                <span className="text-xs font-medium text-zinc-200 truncate min-w-0">
+                  {sidebarSigningIn ? 'Signing in...' : 'Sign in'}
+                </span>
+              </button>
+            )}
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={togglePrivacy}
-              className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl bg-[#141417] border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
-              title={privacyMode ? 'Disable Privacy Mode' : 'Enable Privacy Mode'}
-            >
-              {privacyMode ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              <span>{privacyMode ? 'Hidden' : 'Visible'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettingsSubPage('HOME')}
-              className="p-2 rounded-xl bg-[#141417] border border-white/[0.08] text-zinc-300 hover:text-white cursor-pointer"
-              aria-label="Settings"
-              title={t(lang, 'settings')}
-            >
-              <Settings className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  togglePrivacy();
+                }}
+                className={`p-1 rounded-lg transition cursor-pointer ${
+                  privacyMode
+                    ? 'text-[#F4F4F5] bg-white/[0.08] hover:bg-white/[0.12]'
+                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]'
+                }`}
+                aria-label={privacyMode ? 'Show balances' : 'Hide balances'}
+                aria-pressed={privacyMode}
+                title={privacyMode ? 'Show balances' : 'Hide balances'}
+              >
+                {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSettingsSubPage('HOME')}
+                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition cursor-pointer"
+                aria-label="Settings"
+                title={t(lang, 'settings')}
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </div>
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 md:pl-52 flex flex-col min-w-0">
+      <div className="flex-1 md:pl-[228px] flex flex-col min-w-0">
         {/* Mobile-Only Top Floating Bar */}
         <header className="md:hidden fixed top-0 left-0 right-0 z-40 pointer-events-none px-4 pt-3">
           <div className="mx-auto w-full max-w-5xl pointer-events-auto rounded-3xl bg-[#141417]/80 backdrop-blur-md border border-white/[0.10] shadow-lg shadow-black/40 px-4 py-2.5 flex items-center justify-between gap-4">
             {/* Left: App icon + "Journal" + compact balance pill underneath (NO Equity label, NO pulsing dot) */}
             <div className="flex items-center gap-3 min-w-0">
-              <JournalAppIcon />
+              <JournalLogo size={32} />
               <div className="min-w-0">
                 <div className="text-sm font-bold tracking-tight text-[#F4F4F5] leading-none">
                   Journal
@@ -789,18 +764,20 @@ export default function App() {
           </button>
 
           {/* Center crisp white ⚡ button */}
-          <button
-            type="button"
-            onClick={handleOpenScalp}
-            aria-label={t(lang, 'scalpTrade')}
-            className={`flex h-12 w-12 items-center justify-center rounded-full shadow-lg transition-transform active:scale-95 cursor-pointer ${
-              futureLocked
-                ? 'bg-[#27272E] text-zinc-500'
-                : 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
-            }`}
-          >
-            <Zap className="h-5 w-5 fill-current" />
-          </button>
+          {showScalpShortcut && (
+            <button
+              type="button"
+              onClick={handleOpenScalp}
+              aria-label={t(lang, 'scalpTrade')}
+              className={`flex h-12 w-12 items-center justify-center rounded-full shadow-lg transition-transform active:scale-95 cursor-pointer ${
+                futureLocked
+                  ? 'bg-[#27272E] text-zinc-500'
+                  : 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
+              }`}
+            >
+              <Zap className="h-5 w-5 fill-current" />
+            </button>
+          )}
 
           <button
             type="button"
@@ -863,6 +840,15 @@ export default function App() {
             setTradeFormState((s) => ({ ...s, open: false, editingTrade: null }))
           }
           onSave={handleSaveTrade}
+        />
+      )}
+
+      {scalpOpen && (
+        <ScalpTradeView
+          data={data}
+          privacyMode={privacyMode}
+          onBack={() => setScalpOpen(false)}
+          onLogScalpTrade={handleLogScalpTrade}
         />
       )}
 

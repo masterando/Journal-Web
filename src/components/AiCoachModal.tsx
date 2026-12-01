@@ -3,7 +3,7 @@ import { Check, Copy, Image as ImageIcon, RefreshCw, Sparkles, X } from 'lucide-
 
 interface AiCoachModalProps {
   isOpen: boolean;
-  title: string;
+  title: React.ReactNode;
   subtitle: string;
   styleLabel: string;
   attachedChartsCount?: number;
@@ -207,7 +207,7 @@ export function AiCoachModal({
             <div className="min-w-0">
               <h2
                 id="ai-coach-modal-title"
-                className="text-base font-semibold text-[#F4F4F5] truncate"
+                className="text-base font-semibold text-[#F4F4F5] flex items-center gap-1.5 min-w-0 truncate"
               >
                 {title}
               </h2>
@@ -240,7 +240,7 @@ export function AiCoachModal({
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+      <div className="flex-1 overflow-y-auto obsidian-scroll px-4 sm:px-6 py-6">
         <div className="mx-auto max-w-3xl">
           {loading ? (
             <div className="bento-card p-6 space-y-5">

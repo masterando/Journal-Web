@@ -12,12 +12,7 @@ export function formatMoney(
   const compact = options?.compact ?? false;
 
   if (privacyMode) {
-    if (signed) {
-      if (usdValue > 0) return '+••••';
-      if (usdValue < 0) return '-••••';
-      return '••••';
-    }
-    return '••••••';
+    return '•••••';
   }
 
   const val = currency === 'IDR' ? usdValue * IDR_RATE : usdValue;

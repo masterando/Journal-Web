@@ -24,6 +24,7 @@ export const DEFAULT_SETTINGS: JournalSettings = {
   scalpRiskPercent: 1,
   scalpLeverage: 50,
   scalpChecklistItems: ['MA Cross', 'Sideways', 'Break'],
+  showScalpShortcut: true,
   defaultMakerFeePct: 0.02,
   defaultTakerFeePct: 0.05,
   autoFillFeeOnClose: true,
@@ -509,6 +510,7 @@ export function normalizeBackupData(raw: unknown): JournalDataV9 {
       Array.isArray(obj.settings?.scalpChecklistItems) && obj.settings.scalpChecklistItems.length > 0
         ? obj.settings.scalpChecklistItems.map(String)
         : [...DEFAULT_SETTINGS.scalpChecklistItems],
+    showScalpShortcut: obj.settings?.showScalpShortcut !== false,
   };
 
   const accounts = Array.isArray(obj.accounts) && obj.accounts.length > 0
