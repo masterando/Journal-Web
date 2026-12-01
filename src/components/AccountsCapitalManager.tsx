@@ -147,6 +147,354 @@ export function AccountsCapitalManager({
     setEditingStart(false);
   };
 
+  const deleteConfirmModal = deleteTarget && (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+      <div className="w-full max-w-sm rounded-3xl bg-[#141417] border border-white/[0.1] p-6 space-y-4">
+        <h3 className="text-base font-semibold text-[#F4F4F5]">Delete Account?</h3>
+        <p className="text-xs text-zinc-400 leading-relaxed">
+          Delete <span className="text-[#F4F4F5] font-medium">{deleteTarget.name}</span> and its capital transactions? Any linked trades will be reassigned to your remaining primary account.
+        </p>
+        <div className="flex items-center gap-2.5 pt-2">
+          <button
+            type="button"
+            onClick={() => setDeleteTarget(null)}
+            className="flex-1 py-2.5 rounded-2xl bg-[#1D1D22] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirmDeleteAccount}
+            className="flex-1 py-2.5 rounded-2xl bg-rose-500 text-white text-xs font-semibold hover:bg-rose-600 cursor-pointer"
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (mode === 'fullscreen') {
+    return (
+      <>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10">
+          {/* Left Column: Account Switcher, Account Overview & Capital Flow */}
+          <div className="lg:col-span-7 space-y-8">
+            {/* Account selector strip */}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {data.accounts.map((acc) => {
+                const isSelected = activeAccount?.id === acc.id && !showNewForm;
+                return (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(acc.id);
+                      setShowNewForm(false);
+                      setEditingStart(false);
+                    }}
+                    className={`px-4 py-2.5 rounded-2xl text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#F4F4F5] text-[#09090B] font-semibold'
+                        : 'bg-[#16161B] border border-white/[0.12] text-zinc-300 hover:text-[#F4F4F5] hover:border-white/[0.22]'
+                    }`}
+                  >
+                    {acc.name}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => setShowNewForm((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  showNewForm
+                    ? 'bg-[#F4F4F5] text-[#09090B] font-semibold'
+                    : 'bg-[#16161B] border border-white/[0.12] text-zinc-200 hover:text-white hover:border-white/[0.22]'
+                }`}
+              >
+                <Plus className="h-4 w-4" />
+                New Account
+              </button>
+            </div>
+
+            {/* Borderless inline Create Account form */}
+            {showNewForm && (
+              <div className="pb-8 border-b border-white/[0.08] space-y-5">
+                <div className="text-base font-semibold text-[#F4F4F5]">Create New Account</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                  <div>
+                    <label className="block text-sm font-medium text-zinc-300 mb-2.5">
+                      Account Name
+                    </label>
+                    <input
+                      type="text"
+                      value={newAccName}
+                      onChange={(e) => setNewAccName(e.target.value)}
+                      placeholder="e.g. Prop Firm 25K"
+                      className="w-full h-12 px-4 rounded-2xl bg-[#16161B] border border-white/[0.12] text-base font-semibold text-[#F4F4F5] placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-zinc-300 mb-2.5">
+                      Starting Balance (USD)
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      value={newAccStart}
+                      onChange={(e) => setNewAccStart(e.target.value)}
+                      placeholder="10000"
+                      className="w-full h-12 px-4 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-base font-semibold text-[#F4F4F5] placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowNewForm(false)}
+                    className="px-5 py-2.5 rounded-2xl bg-[#16161B] border border-white/[0.12] text-sm font-medium text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCreateAccount}
+                    className="px-6 py-2.5 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors cursor-pointer"
+                  >
+                    Create Account
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Selected Account Balance & Capital Flow */}
+            {activeAccount && (
+              <>
+                <div className="pb-8 border-b border-white/[0.08]">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <div className="text-sm font-medium text-zinc-400">{activeAccount.name}</div>
+                      <div className="font-num text-3xl sm:text-4xl font-bold text-[#F4F4F5] mt-1.5">
+                        {formatMoney(accountBalance, data.settings.displayCurrency, privacyMode)}
+                      </div>
+                    </div>
+                    {data.accounts.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(activeAccount)}
+                        className="p-2.5 rounded-2xl bg-[#16161B] border border-white/[0.1] text-zinc-400 hover:text-rose-400 hover:border-rose-500/30 transition-colors cursor-pointer"
+                        title="Delete Account"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-6 mt-6">
+                    <div>
+                      <div className="text-xs font-medium text-zinc-500">Starting Capital</div>
+                      {editingStart ? (
+                        <div className="flex items-center gap-2 mt-1.5">
+                          <input
+                            type="number"
+                            step="any"
+                            value={startDraft}
+                            onChange={(e) => setStartDraft(e.target.value)}
+                            className="w-28 h-9 px-3 rounded-xl bg-[#16161B] border border-white/[0.15] font-num text-sm font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40"
+                          />
+                          <button
+                            type="button"
+                            onClick={handleSaveStartingBalance}
+                            className="h-9 px-3 rounded-xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white cursor-pointer"
+                          >
+                            Save
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStartDraft(String(activeAccount.startingBalance));
+                            setEditingStart(true);
+                          }}
+                          className="font-num text-base font-semibold text-zinc-200 hover:text-white mt-1 cursor-pointer text-left underline decoration-white/15 underline-offset-4 hover:decoration-white/50 transition-colors"
+                          title="Click to edit starting capital"
+                        >
+                          {formatMoney(activeAccount.startingBalance, data.settings.displayCurrency, privacyMode)}
+                        </button>
+                      )}
+                    </div>
+                    <div>
+                      <div className="text-xs font-medium text-zinc-500">Net Capital</div>
+                      <div
+                        className={`font-num text-base font-semibold mt-1 ${
+                          netCapital > 0 ? 'text-emerald-400' : netCapital < 0 ? 'text-rose-400' : 'text-zinc-300'
+                        }`}
+                      >
+                        {formatMoney(netCapital, data.settings.displayCurrency, privacyMode, { signed: true })}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs font-medium text-zinc-500">Realized PnL</div>
+                      <div
+                        className={`font-num text-base font-semibold mt-1 ${
+                          realizedPnl > 0 ? 'text-emerald-400' : realizedPnl < 0 ? 'text-rose-400' : 'text-zinc-300'
+                        }`}
+                      >
+                        {formatMoney(realizedPnl, data.settings.displayCurrency, privacyMode, { signed: true })}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Deposit / Withdrawal Controls */}
+                <div className="space-y-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-semibold text-[#F4F4F5]">Capital Flow</h2>
+                      <p className="text-xs text-zinc-500 mt-0.5">
+                        Log deposits or profit withdrawals for {activeAccount.name}.
+                      </p>
+                    </div>
+                    <div className="inline-flex rounded-2xl bg-[#16161B] border border-white/[0.1] p-1">
+                      <button
+                        type="button"
+                        onClick={() => setTxType('DEPOSIT')}
+                        className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                          txType === 'DEPOSIT'
+                            ? 'bg-emerald-500/20 text-emerald-400'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        Deposit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTxType('WITHDRAWAL')}
+                        className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                          txType === 'WITHDRAWAL'
+                            ? 'bg-rose-500/20 text-rose-400'
+                            : 'text-zinc-400 hover:text-zinc-200'
+                        }`}
+                      >
+                        Withdrawal
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+                    <div>
+                      <label className="block text-sm font-medium text-zinc-300 mb-2.5">
+                        Amount (USD)
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={txAmount}
+                        onChange={(e) => setTxAmount(e.target.value)}
+                        placeholder="500"
+                        className="w-full h-12 px-4 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-base font-semibold text-[#F4F4F5] placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-zinc-300 mb-2.5">
+                        Note
+                      </label>
+                      <input
+                        type="text"
+                        value={txNote}
+                        onChange={(e) => setTxNote(e.target.value)}
+                        placeholder="e.g. Monthly Profit Payout"
+                        className="w-full h-12 px-4 rounded-2xl bg-[#16161B] border border-white/[0.12] text-base font-medium text-[#F4F4F5] placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="button"
+                      onClick={handleAddTransaction}
+                      className="px-8 py-3.5 min-w-[200px] rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors cursor-pointer"
+                    >
+                      Record {txType === 'DEPOSIT' ? 'Deposit' : 'Withdrawal'}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Right Column: Capital Transaction History */}
+          <div className="lg:col-span-5 lg:border-l lg:border-white/[0.08] lg:pl-10">
+            <div className="flex items-center justify-between gap-2 mb-5">
+              <h2 className="text-base font-semibold text-[#F4F4F5]">Transaction History</h2>
+              <span className="font-num text-xs text-zinc-500">
+                {accountTxs.length} {accountTxs.length === 1 ? 'entry' : 'entries'}
+              </span>
+            </div>
+
+            {accountTxs.length === 0 ? (
+              <div className="py-12 border-t border-white/[0.06] text-sm text-zinc-500">
+                No deposits or withdrawals recorded for this account yet.
+              </div>
+            ) : (
+              <div className="divide-y divide-white/[0.08] border-t border-white/[0.08]">
+                {accountTxs.map((tx) => (
+                  <div key={tx.id} className="flex items-center justify-between gap-3 py-4">
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                          tx.type === 'DEPOSIT'
+                            ? 'bg-emerald-500/15 text-emerald-400'
+                            : 'bg-rose-500/15 text-rose-400'
+                        }`}
+                      >
+                        {tx.type === 'DEPOSIT' ? (
+                          <ArrowDownLeft className="h-4 w-4" />
+                        ) : (
+                          <ArrowUpRight className="h-4 w-4" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium text-[#F4F4F5] truncate">
+                          {tx.note || (tx.type === 'DEPOSIT' ? 'Deposit' : 'Withdrawal')}
+                        </div>
+                        <div className="text-xs text-zinc-500 mt-0.5">{formatDateTime(tx.timestamp)}</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span
+                        className={`font-num text-sm font-semibold ${
+                          tx.type === 'DEPOSIT' ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {formatMoney(
+                          tx.type === 'DEPOSIT' ? tx.amount : -tx.amount,
+                          data.settings.displayCurrency,
+                          privacyMode,
+                          { signed: true }
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteTx(tx.id)}
+                        className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                        aria-label="Delete transaction"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+        {deleteConfirmModal}
+      </>
+    );
+  }
+
   const content = (
     <div className="space-y-5">
       {/* Account selector strip with + New pill beside the last account */}
@@ -431,39 +779,9 @@ export function AccountsCapitalManager({
         </>
       )}
 
-      {/* Delete Account Confirmation Popup */}
-      {deleteTarget && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-[#141417] border border-white/[0.1] p-6 space-y-4">
-            <h3 className="text-base font-semibold text-[#F4F4F5]">Delete Account?</h3>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Delete <span className="text-[#F4F4F5] font-medium">{deleteTarget.name}</span> and its capital transactions? Any linked trades will be reassigned to your remaining primary account.
-            </p>
-            <div className="flex items-center gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => setDeleteTarget(null)}
-                className="flex-1 py-2.5 rounded-2xl bg-[#1D1D22] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmDeleteAccount}
-                className="flex-1 py-2.5 rounded-2xl bg-rose-500 text-white text-xs font-semibold hover:bg-rose-600 cursor-pointer"
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      {deleteConfirmModal}
     </div>
   );
-
-  if (mode === 'fullscreen') {
-    return content;
-  }
 
   return (
     <div

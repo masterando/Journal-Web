@@ -5,7 +5,6 @@ import {
   ChevronRight,
   SlidersHorizontal,
   Sparkles,
-  Wallet,
 } from 'lucide-react';
 import { analyzePortfolioWithAiCoach } from '../services/aiCoach';
 import {
@@ -27,7 +26,7 @@ import { TradeNumberBadge } from './TradeNumberBadge';
 interface RecapTabProps {
   data: JournalDataV9;
   privacyMode: boolean;
-  onOpenAccountsModal: () => void;
+  onOpenAccountsModal?: () => void;
 }
 
 type RecapSubTab = 'OVERVIEW' | 'ANALYTICS' | 'PSYCHOLOGY';
@@ -43,7 +42,7 @@ const bentoMotion = (delay = 0) => ({
   transition: { duration: 0.3, delay, ease: BENTO_EASE },
 });
 
-export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabProps) {
+export function RecapTab({ data, privacyMode }: RecapTabProps) {
   const lang = data.settings.appLanguage;
   const currency = data.settings.displayCurrency;
 
@@ -54,7 +53,7 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
   const [dateFilter, setDateFilter] = useState<DateRangeFilter>('ALL');
   const [tagFilter, setTagFilter] = useState('ALL');
 
-  const [curveMode, setCurveMode] = useState<'EQUITY' | 'DRAWDOWN'>('EQUITY');
+  const [curveMode, setCurveMode] = useState<'RETURN_PCT' | 'DRAWDOWN'>('RETURN_PCT');
   const [hoverPointIdx, setHoverPointIdx] = useState<number | null>(null);
   const [analyticsChartMode, setAnalyticsChartMode] = useState<'MONTHLY' | 'R_DIST' | 'MFE'>('MONTHLY');
   const [hoverRBucketIdx, setHoverRBucketIdx] = useState<number | null>(null);
@@ -624,22 +623,51 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
     return { tiers, avgGrade, gradedCount, maxAbsPnl };
   }, [closedTrades]);
 
-  // Equity Curve SVG Geometry
-  const curveSvg = useMemo(() => {
-    const pts = overview.curvePoints;
+  // Cumulative Return % SVG Geometry (emerald above 0%, rose below 0%, dashed 0% baseline)
+  const returnPctSvg = useMemo(() => {
+    const rawPts = overview.curvePoints;
+    const baseBal = overview.startingBalance;
+    const pts = rawPts.map((p, idx) => {
+      const cumulativeReturnPct =
+        idx === 0 ? 0 : baseBal > 0 ? ((p.balance - baseBal) / baseBal) * 100 : 0;
+      const prevBal = idx > 0 ? rawPts[idx - 1].balance : p.balance;
+      const stepChangePct =
+        idx === 0 ? 0 : prevBal > 0 ? ((p.balance - prevBal) / prevBal) * 100 : 0;
+      return { ...p, cumulativeReturnPct, stepChangePct };
+    });
+
     const w = 640;
     const h = 260;
-    const padX = 16;
-    const padY = 20;
-    const vals = pts.map((p) => p.balance);
-    const min = Math.min(...vals);
-    const max = Math.max(...vals);
-    const range = Math.max(1, max - min);
+    const padLeft = 54;
+    const padRight = 16;
+    const padTop = 22;
+    const padBottom = 18;
+    const plotW = w - padLeft - padRight;
+    const plotH = h - padTop - padBottom;
+
+    const pcts = pts.map((p) => p.cumulativeReturnPct);
+    const rawMin = Math.min(0, ...pcts);
+    const rawMax = Math.max(0, ...pcts);
+    const rawSpan = rawMax - rawMin;
+
+    let domainMax: number;
+    let domainMin: number;
+    if (rawSpan < 0.001) {
+      domainMax = 1;
+      domainMin = -1;
+    } else {
+      domainMax = rawMax > 0 ? rawMax + rawSpan * 0.14 : 0;
+      domainMin = rawMin < 0 ? rawMin - rawSpan * 0.14 : 0;
+    }
+    const domainSpan = Math.max(0.01, domainMax - domainMin);
+
+    const yForPct = (pct: number) => padTop + ((domainMax - pct) / domainSpan) * plotH;
+    const zeroY = yForPct(0);
 
     const coords = pts.map((p, idx) => {
-      const x = pts.length === 1 ? w / 2 : padX + (idx / (pts.length - 1)) * (w - padX * 2);
-      const y = padY + ((max - p.balance) / range) * (h - padY * 2);
-      return { x, y, ...p };
+      const x = pts.length === 1 ? padLeft + plotW / 2 : padLeft + (idx / (pts.length - 1)) * plotW;
+      const y = yForPct(p.cumulativeReturnPct);
+      return { ...p, x, y };
     });
 
     const lineD = coords
@@ -647,12 +675,50 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
       .join(' ');
     const areaD =
       coords.length > 1
-        ? `${lineD} L ${coords[coords.length - 1].x.toFixed(1)} ${(h - padY).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(h - padY).toFixed(1)} Z`
+        ? `${lineD} L ${coords[coords.length - 1].x.toFixed(1)} ${zeroY.toFixed(1)} L ${coords[0].x.toFixed(1)} ${zeroY.toFixed(1)} Z`
         : '';
 
-    const isUp = overview.endingBalance >= overview.startingBalance;
-    return { w, h, coords, lineD, areaD, isUp };
-  }, [overview]);
+    const fmtTick = (v: number) => {
+      if (Math.abs(v) < 0.05) return '0.0%';
+      const abs = Math.abs(v);
+      const formatted = abs >= 100 ? v.toFixed(0) : v.toFixed(1);
+      return `${v > 0 ? '+' : ''}${formatted}%`;
+    };
+
+    const rawTicks: number[] = [];
+    if (domainMax > 0 && domainMin < 0) {
+      rawTicks.push(domainMax, 0, domainMin);
+    } else if (domainMax > 0) {
+      rawTicks.push(domainMax, domainMax / 2, 0);
+    } else {
+      rawTicks.push(0, domainMin / 2, domainMin);
+    }
+
+    const ticks = rawTicks.map((value) => ({
+      value,
+      isZero: Math.abs(value) < 0.001,
+      label: fmtTick(value),
+      y: yForPct(value),
+    }));
+
+    const latestReturnPct =
+      coords.length > 0 ? coords[coords.length - 1].cumulativeReturnPct : 0;
+
+    return {
+      w,
+      h,
+      padLeft,
+      padRight,
+      padTop,
+      padBottom,
+      zeroY,
+      coords,
+      lineD,
+      areaD,
+      ticks,
+      latestReturnPct,
+    };
+  }, [overview.curvePoints, overview.startingBalance]);
 
   // Drawdown (Underwater) Series derived chronologically from equity curve
   const drawdownData = useMemo(() => {
@@ -787,8 +853,8 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
 
   return (
     <div className="flex flex-col gap-4 lg:min-h-[calc(100vh-3rem)]">
-      {/* Single-Row Header: Overview | Analytics | Psychology + Filter + Wallet */}
-      <div className="flex items-center justify-between gap-2 shrink-0">
+      {/* Single-Row Header: Overview | Analytics | Psychology + Filter */}
+      <div className="flex items-center gap-2.5 shrink-0">
         <div className="inline-flex rounded-full bg-[#22222A] border border-white/[0.08] p-1 overflow-x-auto obsidian-scroll">
           {(
             [
@@ -812,35 +878,23 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
           ))}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => setShowFilters((v) => !v)}
-            className={`relative p-2.5 rounded-full border transition-colors cursor-pointer ${
-              showFilters || activeFilterCount > 0
-                ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
-                : 'bg-[#22222A] border-white/[0.08] text-zinc-300 hover:text-white'
-            }`}
-            aria-label="Filter recap"
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-            {activeFilterCount > 0 && (
-              <span className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-emerald-500 text-[#09090B] font-num text-[10px] font-bold flex items-center justify-center">
-                {activeFilterCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenAccountsModal}
-            className="p-2.5 rounded-full bg-[#22222A] border border-white/[0.08] text-zinc-300 hover:text-white transition-colors cursor-pointer"
-            aria-label="Accounts and Capital"
-            title={t(lang, 'accountsAndCapital')}
-          >
-            <Wallet className="h-4 w-4" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => setShowFilters((v) => !v)}
+          className={`relative p-2.5 rounded-full border transition-colors shrink-0 cursor-pointer ${
+            showFilters || activeFilterCount > 0
+              ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
+              : 'bg-[#22222A] border-white/[0.08] text-zinc-300 hover:text-white'
+          }`}
+          aria-label="Filter recap"
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+          {activeFilterCount > 0 && (
+            <span className="absolute -top-1 -right-1 h-4 w-4 rounded-full bg-emerald-500 text-[#09090B] font-num text-[10px] font-bold flex items-center justify-center">
+              {activeFilterCount}
+            </span>
+          )}
+        </button>
       </div>
 
       {/* Expandable Account / Market / Date / Tags Filters */}
@@ -1013,15 +1067,15 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                     <button
                       type="button"
                       role="tab"
-                      aria-selected={curveMode === 'EQUITY'}
-                      onClick={() => setCurveMode('EQUITY')}
+                      aria-selected={curveMode === 'RETURN_PCT'}
+                      onClick={() => setCurveMode('RETURN_PCT')}
                       className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                        curveMode === 'EQUITY'
+                        curveMode === 'RETURN_PCT'
                           ? 'bg-[#F4F4F5] text-[#09090B]'
                           : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      Equity
+                      Return %
                     </button>
                     <button
                       type="button"
@@ -1039,29 +1093,32 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
                   </div>
                 </div>
 
-                {curveMode === 'EQUITY' ? (
-                  hoverPointIdx !== null && curveSvg.coords[hoverPointIdx] ? (
-                    <div className="font-num text-xs text-zinc-300 flex items-center gap-1.5 min-w-0 truncate">
-                      {curveSvg.coords[hoverPointIdx].tradeNumber !== undefined && (
-                        <TradeNumberBadge
-                          number={curveSvg.coords[hoverPointIdx].tradeNumber!}
-                          size="xs"
-                        />
-                      )}
-                      <span className="truncate">{curveSvg.coords[hoverPointIdx].label}</span>
-                      <span>·</span>
-                      <span className="font-semibold text-[#F4F4F5] shrink-0">
-                        {formatMoney(curveSvg.coords[hoverPointIdx].balance, currency, privacyMode)}
-                      </span>
-                      <span className="text-zinc-500 shrink-0">
-                        ({formatShortDate(curveSvg.coords[hoverPointIdx].time)})
-                      </span>
-                    </div>
-                  ) : (
-                    <span className="font-num text-xs text-zinc-500">
-                      {curveSvg.coords.length} points
+                {curveMode === 'RETURN_PCT' ? (
+                  <div className="flex items-center gap-2 font-num text-xs truncate">
+                    {hoverPointIdx !== null && returnPctSvg.coords[hoverPointIdx] && (
+                      <>
+                        <span
+                          className={`font-semibold ${
+                            returnPctSvg.coords[hoverPointIdx].cumulativeReturnPct >= 0
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          {returnPctSvg.coords[hoverPointIdx].cumulativeReturnPct > 0 ? '+' : ''}
+                          {returnPctSvg.coords[hoverPointIdx].cumulativeReturnPct.toFixed(2)}%
+                        </span>
+                        <span className="text-zinc-600">·</span>
+                      </>
+                    )}
+                    <span
+                      className={`font-semibold shrink-0 ${
+                        returnPctSvg.latestReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                      }`}
+                    >
+                      Total: {returnPctSvg.latestReturnPct > 0 ? '+' : ''}
+                      {returnPctSvg.latestReturnPct.toFixed(2)}%
                     </span>
-                  )
+                  </div>
                 ) : (
                   <div className="flex items-center gap-2 font-num text-xs text-[#F43F5E] truncate">
                     {hoverPointIdx !== null && drawdownSvg.coords[hoverPointIdx] && (
@@ -1087,70 +1144,199 @@ export function RecapTab({ data, privacyMode, onOpenAccountsModal }: RecapTabPro
               </div>
 
               <div className="relative flex-1 flex items-center rounded-2xl bg-[#111116] border border-white/[0.06] p-3 min-h-[260px] lg:min-h-[380px] overflow-x-auto obsidian-scroll">
-                {curveMode === 'EQUITY' ? (
-                  <svg
-                    viewBox={`0 0 ${curveSvg.w} ${curveSvg.h}`}
-                    className="w-full h-56 lg:h-full lg:min-h-[340px] overflow-visible"
-                    onMouseLeave={() => setHoverPointIdx(null)}
-                  >
-                    <defs>
-                      <linearGradient id="equityGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop
-                          offset="0%"
-                          stopColor={curveSvg.isUp ? '#10B981' : '#F43F5E'}
-                          stopOpacity="0.25"
-                        />
-                        <stop
-                          offset="100%"
-                          stopColor={curveSvg.isUp ? '#10B981' : '#F43F5E'}
-                          stopOpacity="0.0"
-                        />
-                      </linearGradient>
-                    </defs>
-
-                    {curveSvg.areaD && <path d={curveSvg.areaD} fill="url(#equityGrad)" />}
-                    <path
-                      d={curveSvg.lineD}
-                      fill="none"
-                      stroke={curveSvg.isUp ? '#10B981' : '#F43F5E'}
-                      strokeWidth="2.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-
-                    {curveSvg.coords.map((pt, idx) => (
-                      <g key={`${pt.time}_${idx}`}>
-                        {hoverPointIdx === idx && (
-                          <line
-                            x1={pt.x}
-                            x2={pt.x}
-                            y1={12}
-                            y2={curveSvg.h - 12}
-                            stroke="rgba(255,255,255,0.16)"
-                            strokeDasharray="3 3"
+                {curveMode === 'RETURN_PCT' ? (
+                  <>
+                    <svg
+                      viewBox={`0 0 ${returnPctSvg.w} ${returnPctSvg.h}`}
+                      className="w-full h-56 lg:h-full lg:min-h-[340px] overflow-visible"
+                      onMouseLeave={() => setHoverPointIdx(null)}
+                    >
+                      <defs>
+                        <linearGradient
+                          id="returnPosGrad"
+                          gradientUnits="userSpaceOnUse"
+                          x1="0"
+                          y1={returnPctSvg.padTop}
+                          x2="0"
+                          y2={returnPctSvg.zeroY}
+                        >
+                          <stop offset="0%" stopColor="#10B981" stopOpacity="0.28" />
+                          <stop offset="100%" stopColor="#10B981" stopOpacity="0.02" />
+                        </linearGradient>
+                        <linearGradient
+                          id="returnNegGrad"
+                          gradientUnits="userSpaceOnUse"
+                          x1="0"
+                          y1={returnPctSvg.zeroY}
+                          x2="0"
+                          y2={returnPctSvg.h - returnPctSvg.padBottom}
+                        >
+                          <stop offset="0%" stopColor="#F43F5E" stopOpacity="0.02" />
+                          <stop offset="100%" stopColor="#F43F5E" stopOpacity="0.28" />
+                        </linearGradient>
+                        <clipPath id="returnAboveZero">
+                          <rect x="0" y="0" width={returnPctSvg.w} height={returnPctSvg.zeroY} />
+                        </clipPath>
+                        <clipPath id="returnBelowZero">
+                          <rect
+                            x="0"
+                            y={returnPctSvg.zeroY}
+                            width={returnPctSvg.w}
+                            height={Math.max(0, returnPctSvg.h - returnPctSvg.zeroY)}
                           />
-                        )}
-                        <circle
-                          cx={pt.x}
-                          cy={pt.y}
-                          r={hoverPointIdx === idx ? 5 : 3}
-                          fill={curveSvg.isUp ? '#10B981' : '#F43F5E'}
-                          stroke="#111116"
-                          strokeWidth="2"
-                        />
-                        <rect
-                          x={pt.x - 16}
-                          y={0}
-                          width={32}
-                          height={curveSvg.h}
-                          fill="transparent"
-                          className="cursor-pointer"
-                          onMouseEnter={() => setHoverPointIdx(idx)}
-                          onClick={() => setHoverPointIdx(idx)}
-                        />
-                      </g>
-                    ))}
-                  </svg>
+                        </clipPath>
+                      </defs>
+
+                      {/* Horizontal gridlines + Y-axis labels (subtle dashed 0% baseline) */}
+                      {returnPctSvg.ticks.map((tk) => (
+                        <g key={`${tk.label}_${tk.y.toFixed(1)}`}>
+                          <line
+                            x1={returnPctSvg.padLeft}
+                            x2={returnPctSvg.w - returnPctSvg.padRight}
+                            y1={tk.y}
+                            y2={tk.y}
+                            stroke={tk.isZero ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.06)'}
+                            strokeDasharray={tk.isZero ? '4 4' : '2 4'}
+                            strokeWidth="1"
+                          />
+                          <text
+                            x={returnPctSvg.padLeft - 6}
+                            y={tk.y + 3}
+                            textAnchor="end"
+                            fill={tk.isZero ? '#A1A1AA' : '#71717A'}
+                            fontSize="10"
+                            className="font-num"
+                          >
+                            {tk.label}
+                          </text>
+                        </g>
+                      ))}
+
+                      {/* Split Area Fill: Emerald above 0%, Rose below 0% */}
+                      {returnPctSvg.areaD && (
+                        <>
+                          <path
+                            d={returnPctSvg.areaD}
+                            fill="url(#returnPosGrad)"
+                            clipPath="url(#returnAboveZero)"
+                          />
+                          <path
+                            d={returnPctSvg.areaD}
+                            fill="url(#returnNegGrad)"
+                            clipPath="url(#returnBelowZero)"
+                          />
+                        </>
+                      )}
+
+                      {/* Split Stroke Line: Emerald above 0%, Rose below 0% */}
+                      <path
+                        d={returnPctSvg.lineD}
+                        fill="none"
+                        stroke="#10B981"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        clipPath="url(#returnAboveZero)"
+                      />
+                      <path
+                        d={returnPctSvg.lineD}
+                        fill="none"
+                        stroke="#F43F5E"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        clipPath="url(#returnBelowZero)"
+                      />
+
+                      {returnPctSvg.coords.map((pt, idx) => {
+                        const isPos = pt.cumulativeReturnPct >= 0;
+                        return (
+                          <g key={`ret_${pt.time}_${idx}`}>
+                            {hoverPointIdx === idx && (
+                              <line
+                                x1={pt.x}
+                                x2={pt.x}
+                                y1={returnPctSvg.padTop}
+                                y2={returnPctSvg.h - returnPctSvg.padBottom}
+                                stroke={isPos ? 'rgba(16,185,129,0.35)' : 'rgba(244,63,94,0.35)'}
+                                strokeDasharray="3 3"
+                              />
+                            )}
+                            <circle
+                              cx={pt.x}
+                              cy={pt.y}
+                              r={hoverPointIdx === idx ? 5 : 3}
+                              fill={isPos ? '#10B981' : '#F43F5E'}
+                              stroke="#111116"
+                              strokeWidth="2"
+                            />
+                            <rect
+                              x={pt.x - 16}
+                              y={0}
+                              width={32}
+                              height={returnPctSvg.h}
+                              fill="transparent"
+                              className="cursor-pointer"
+                              onMouseEnter={() => setHoverPointIdx(idx)}
+                              onClick={() => setHoverPointIdx(idx)}
+                            />
+                          </g>
+                        );
+                      })}
+                    </svg>
+
+                    {/* Clean Floating Hover Tooltip for Cumulative Return % Chart */}
+                    {hoverPointIdx !== null && returnPctSvg.coords[hoverPointIdx] && (() => {
+                      const pt = returnPctSvg.coords[hoverPointIdx];
+                      const leftPct = Math.min(80, Math.max(20, (pt.x / returnPctSvg.w) * 100));
+                      return (
+                        <div
+                          className="pointer-events-none absolute bottom-3 z-10 -translate-x-1/2 rounded-xl bg-[#1A1A20]/95 border border-white/[0.12] shadow-xl px-3 py-2 backdrop-blur-md min-w-[172px]"
+                          style={{ left: `${leftPct}%` }}
+                        >
+                          <div className="flex items-center justify-between gap-3 text-[11px] text-zinc-400">
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                              {pt.tradeNumber !== undefined && (
+                                <TradeNumberBadge number={pt.tradeNumber} size="xs" />
+                              )}
+                              <span className="truncate max-w-[96px]">{pt.label}</span>
+                            </span>
+                            <span className="font-num shrink-0">{formatShortDate(pt.time)}</span>
+                          </div>
+                          <div className="mt-1.5 space-y-0.5 font-num text-xs">
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-zinc-500">Cumulative</span>
+                              <span
+                                className={`font-semibold ${
+                                  pt.cumulativeReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                                }`}
+                              >
+                                {pt.cumulativeReturnPct > 0 ? '+' : ''}
+                                {pt.cumulativeReturnPct.toFixed(2)}%
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-zinc-500">Change</span>
+                              <span
+                                className={`font-semibold ${
+                                  pt.stepChangePct >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                                }`}
+                              >
+                                {pt.stepChangePct > 0 ? '+' : ''}
+                                {pt.stepChangePct.toFixed(2)}%
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-zinc-500">Capital</span>
+                              <span className="font-semibold text-[#F4F4F5]">
+                                {formatMoney(pt.balance, currency, privacyMode)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </>
                 ) : (
                   <>
                     <svg

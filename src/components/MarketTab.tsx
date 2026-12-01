@@ -337,7 +337,7 @@ export function MarketTab({
       {/* 4-Column Top Summary Bento Grid (elevated charcoal surface) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {/* Card 1: Realized PnL */}
-        <div className="rounded-3xl bg-[#1B1B21] border border-white/[0.11] p-3.5">
+        <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-zinc-400">{t(lang, 'realizedPnl')}</span>
             <span className="font-num text-[11px] text-zinc-500">
@@ -363,7 +363,7 @@ export function MarketTab({
         </div>
 
         {/* Card 2: Active Positions + 1-Tap Live Price MTM Sync */}
-        <div className="rounded-3xl bg-[#1B1B21] border border-white/[0.11] p-3.5">
+        <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-zinc-400 truncate">{t(lang, 'activePositions')}</span>
             <button
@@ -401,7 +401,7 @@ export function MarketTab({
         </div>
 
         {/* Card 3: Win Rate */}
-        <div className="rounded-3xl bg-[#1B1B21] border border-white/[0.11] p-3.5">
+        <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-zinc-400">{t(lang, 'winRate')}</span>
             <span className="font-num text-[11px] text-zinc-500">
@@ -417,7 +417,7 @@ export function MarketTab({
         </div>
 
         {/* Card 4: Trades Logged */}
-        <div className="rounded-3xl bg-[#1B1B21] border border-white/[0.11] p-3.5">
+        <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-3.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-zinc-400">Trades Logged</span>
             <span className="font-num text-[11px] text-zinc-500">
@@ -442,7 +442,7 @@ export function MarketTab({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={t(lang, 'searchPlaceholder')}
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-[#18181E] border border-white/[0.11] text-[#F4F4F5] placeholder:text-zinc-500 hover:border-white/[0.18] focus:outline-none focus:border-white/25 transition-colors"
+              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-[#1A1A20] border border-white/[0.12] text-[#F4F4F5] placeholder:text-zinc-500 hover:border-white/[0.18] focus:outline-none focus:border-white/25 transition-colors"
             />
           </div>
 
@@ -453,7 +453,7 @@ export function MarketTab({
             className={`sm:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
               showMobileFilters || activeFilterCount > 0
                 ? 'bg-[#F4F4F5] text-[#09090B]'
-                : 'bg-[#18181E] border border-white/[0.11] text-zinc-300 hover:text-white hover:border-white/[0.18]'
+                : 'bg-[#1A1A20] border border-white/[0.12] text-zinc-300 hover:text-white hover:border-white/[0.18]'
             }`}
             aria-label="Toggle filters"
           >
@@ -507,7 +507,7 @@ export function MarketTab({
               className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 compactCards
                   ? 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
-                  : 'bg-[#18181E] border border-white/[0.11] text-zinc-400 hover:text-zinc-100 hover:border-white/[0.18]'
+                  : 'bg-[#1A1A20] border border-white/[0.12] text-zinc-400 hover:text-zinc-100 hover:border-white/[0.18]'
               }`}
             >
               <Minimize2 className="h-3.5 w-3.5" />
@@ -569,7 +569,7 @@ export function MarketTab({
 
       {/* 3-Column Bento Trade Card Grid */}
       {filteredTrades.length === 0 ? (
-        <div className="bento-card p-10 text-center space-y-2">
+        <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-10 text-center space-y-2">
           <div className="text-sm font-medium text-zinc-300">
             {marketTrades.length === 0 ? t(lang, 'noTradesYet') : t(lang, 'noMatchingTrades')}
           </div>
@@ -615,13 +615,13 @@ export function MarketTab({
                     onSelectTrade(tr.id);
                   }
                 }}
-                className={`rounded-2xl bg-[#141417] border ${
+                className={`rounded-2xl bg-[#15151A] border ${
                   tr.status === 'RUN'
                     ? 'border-white/65 hover:border-white/90 shadow-[0_0_0_1px_rgba(255,255,255,0.08)]'
-                    : 'border-white/[0.08] hover:border-white/[0.16]'
+                    : 'border-white/[0.09] hover:border-white/[0.15]'
                 } ${
                   compactCards ? 'p-3' : 'p-4 flex flex-col justify-between gap-3'
-                } hover:bg-[#17171B] transition-colors cursor-pointer text-left`}
+                } hover:bg-[#1A1A20] transition-colors cursor-pointer text-left`}
               >
                 {/* Tier 1: Header */}
                 <div className="flex items-start justify-between gap-3">
@@ -644,7 +644,7 @@ export function MarketTab({
                           {tr.side} {tr.leverage}x
                         </span>
                       ) : (
-                        <span className="inline-flex items-center leading-tight px-1.5 py-0.5 rounded-md border border-transparent font-num text-[10px] font-semibold bg-[#1D1D22] text-zinc-300">
+                        <span className="inline-flex items-center leading-tight px-1.5 py-0.5 rounded-md border border-transparent font-num text-[10px] font-semibold bg-[#22222A] text-zinc-300">
                           SPOT
                         </span>
                       )}
@@ -657,7 +657,7 @@ export function MarketTab({
                             ? 'bg-rose-500/12 text-rose-400'
                             : tr.status === 'RUN'
                             ? 'bg-amber-500/12 text-amber-400'
-                            : 'bg-[#1D1D22] text-zinc-300'
+                            : 'bg-[#22222A] text-zinc-300'
                         }`}
                       >
                         {tr.status}
@@ -795,7 +795,7 @@ export function MarketTab({
                         {tags.map((tg) => (
                           <span
                             key={tg}
-                            className="px-2 py-0.5 rounded-md bg-[#1D1D22] text-[10px] font-medium text-zinc-400"
+                            className="px-2 py-0.5 rounded-md bg-[#22222A] text-[10px] font-medium text-zinc-400"
                           >
                             #{tg}
                           </span>
@@ -820,7 +820,7 @@ export function MarketTab({
                               setPendingDetailAction('MTM');
                               onSelectTrade(tr.id);
                             }}
-                            className="px-2 py-1 rounded-lg bg-[#1D1D22] text-[11px] font-medium text-zinc-200 hover:bg-[#272730] hover:text-white transition-colors cursor-pointer"
+                            className="px-2 py-1 rounded-lg bg-[#22222A] text-[11px] font-medium text-zinc-200 hover:bg-[#2B2B35] hover:text-white transition-colors cursor-pointer"
                           >
                             MTM
                           </button>
@@ -831,7 +831,7 @@ export function MarketTab({
                             className={`px-2 py-1 rounded-lg text-[11px] font-medium transition-colors ${
                               tr.isBreakevenMoved
                                 ? 'bg-emerald-500/12 text-emerald-400/80 cursor-default'
-                                : 'bg-[#1D1D22] text-zinc-200 hover:bg-[#272730] hover:text-white cursor-pointer'
+                                : 'bg-[#22222A] text-zinc-200 hover:bg-[#2B2B35] hover:text-white cursor-pointer'
                             }`}
                             title={
                               tr.isBreakevenMoved ? 'SL already at breakeven' : 'Move SL to Entry'

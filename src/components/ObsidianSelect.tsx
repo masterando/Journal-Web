@@ -69,7 +69,7 @@ export function ObsidianSelect({
         aria-expanded={open}
         className={`${
           fullWidth ? 'w-full' : ''
-        } inline-flex items-center justify-between gap-2 bg-[#18181E] border border-white/[0.11] rounded-xl px-3 py-2 text-xs text-zinc-200 hover:border-white/[0.18] focus:outline-none focus:border-white/25 transition-colors cursor-pointer`}
+        } inline-flex items-center justify-between gap-2 bg-[#1A1A20] border border-white/[0.12] rounded-xl px-3 py-2 text-xs text-zinc-200 hover:border-white/[0.18] focus:outline-none focus:border-white/25 transition-colors cursor-pointer`}
       >
         <span className="truncate">{selectedOption?.label ?? ''}</span>
         <ChevronDown
@@ -85,7 +85,7 @@ export function ObsidianSelect({
           aria-label={ariaLabel}
           className={`absolute top-full ${
             align === 'right' ? 'right-0' : 'left-0'
-          } min-w-full w-max max-w-[220px] mt-1.5 rounded-xl bg-[#16161B] border border-white/[0.10] shadow-xl shadow-black/60 py-1 z-50 max-h-60 overflow-y-auto obsidian-scroll`}
+          } min-w-full w-max max-w-[220px] mt-1.5 rounded-xl bg-[#1A1A20] border border-white/[0.12] shadow-xl shadow-black/60 py-1 z-50 max-h-60 overflow-y-auto obsidian-scroll`}
         >
           {options.map((opt) => {
             const isSelected = opt.value === value;

@@ -8,7 +8,7 @@ import { formatRuleCheckLabel } from '../utils/i18n';
 
 const LOCAL_CUSTOM_GEMINI_KEY_STORAGE = 'journal_local_custom_gemini_api_key';
 
-export type AiCoachStyle = 'STRICT' | 'BALANCED' | 'CONCISE';
+export type AiCoachStyle = 'STRICT' | 'BALANCED' | 'ENCOURAGING' | 'CONCISE';
 
 export function getLocalCustomGeminiKey(): string {
   try {
@@ -41,6 +41,8 @@ function buildSystemInstruction(language: AppLanguage, style: string): string {
   const personaRule =
     normalizedStyle === 'STRICT'
       ? 'Adopt a strict institutional risk-desk coach tone: zero sugar-coating, directly call out rule violations, emotional leaks, and risk breaches with firm corrective directives.'
+      : normalizedStyle === 'ENCOURAGING'
+      ? 'Adopt a supportive, constructive performance coach tone: highlight discipline wins and progress first, frame mistakes as fixable habits, and give encouraging, practical next steps.'
       : normalizedStyle === 'CONCISE'
       ? 'Be ultra-concise and high-signal: use short bullet points, key metrics, and immediate actionable takeaways under 250 words.'
       : 'Adopt a balanced, objective performance coach tone: highlight repeatable strengths alongside concrete areas to tighten execution and risk discipline.';

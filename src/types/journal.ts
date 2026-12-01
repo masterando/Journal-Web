@@ -147,7 +147,7 @@ export type SettingsSubPage =
   | 'SCALP'
   | 'FEES'
   | 'ACCOUNTS'
-  | 'AI_COACH_CAPITAL'
+  | 'AI_COACH'
   | 'TAGS_STRATEGIES'
   | 'BACKUP'
   | 'STORAGE';

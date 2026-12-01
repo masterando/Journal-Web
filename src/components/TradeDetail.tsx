@@ -379,53 +379,27 @@ export function TradeDetail({
   );
 
   return (
-    <div className="space-y-4">
-      {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
+    <div className="flex flex-col gap-3">
+      {/* Mobile-Only Minimal Back Button (desktop navigates via Left Sidebar) */}
+      <div className="md:hidden">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#141417] border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
+          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1E1E25] border border-white/[0.12] text-xs font-medium text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors cursor-pointer"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back to {trade.marketType === 'FUTURE' ? 'Future' : 'Spot'}
         </button>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setAiReviewOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            AI Trade Review
-          </button>
-          <button
-            type="button"
-            onClick={() => onEdit(trade)}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#141417] border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            Edit
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveAction('DELETE')}
-            className="p-2 rounded-full bg-[#141417] border border-white/[0.08] text-zinc-400 hover:text-rose-400 cursor-pointer"
-            aria-label="Delete trade"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
       </div>
 
-      {/* Hero Summary Card */}
-      <div className="bento-card p-5 sm:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
+      {/* Compact Single-Row Hero Strip */}
+      <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
+          {/* Left Identity */}
+          <div className="min-w-0 order-1">
+            <div className="flex items-center gap-2 flex-wrap">
               <TradeNumberBadge number={trade.tradeNumber} size="sm" />
-              <h1 className="font-num text-2xl font-bold text-[#F4F4F5]">{trade.pair}</h1>
+              <h1 className="font-num text-xl font-bold text-[#F4F4F5] leading-tight">{trade.pair}</h1>
               <span
                 className={`text-xs font-semibold ${
                   trade.side === 'LONG' ? 'text-emerald-400' : 'text-rose-400'
@@ -458,7 +432,7 @@ export function TradeDetail({
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400 mt-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-zinc-400 mt-1.5">
               <span>{account?.name ?? 'Main Account'}</span>
               {trade.strategy && (
                 <>
@@ -480,31 +454,75 @@ export function TradeDetail({
               </span>
               <span className="text-zinc-600">·</span>
               <span>{formatDateTime(trade.openTimeMillis)}</span>
-            </div>
-
-            {tags.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-500 mt-2">
-                {tags.map((tg, i) => (
-                  <span key={tg}>
-                    {i > 0 && <span className="mr-2 text-zinc-700">/</span>}#{tg}
+              {tags.length > 0 && (
+                <>
+                  <span className="text-zinc-600">·</span>
+                  <span className="inline-flex flex-wrap items-center gap-1.5 text-zinc-500">
+                    {tags.map((tg) => (
+                      <span key={tg}>#{tg}</span>
+                    ))}
                   </span>
-                ))}
-              </div>
-            )}
+                </>
+              )}
+            </div>
           </div>
 
-          <div className="text-left sm:text-right">
+          {/* Compact Quick Action Pills for RUN positions */}
+          {trade.status === 'RUN' && (
+            <div className="order-3 xl:order-2 w-full xl:w-auto flex flex-wrap items-center gap-2 pt-2.5 xl:pt-0 border-t border-white/[0.06] xl:border-t-0 xl:ml-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setMtmPrice(String(latestMtm?.markPrice ?? trade.entryPrice));
+                  setActiveAction('MTM');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1E1E25] border border-white/[0.12] text-xs font-semibold text-[#F4F4F5] hover:bg-[#272730] transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Activity className="h-3.5 w-3.5" />
+                MTM
+              </button>
+              <button
+                type="button"
+                disabled={remainingPct <= 0}
+                onClick={handleOpenPartial}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1E1E25] border border-white/[0.12] text-xs font-semibold text-[#F4F4F5] hover:bg-[#272730] disabled:opacity-40 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Partial TP
+              </button>
+              <button
+                type="button"
+                onClick={handleMoveSlToBep}
+                disabled={trade.isBreakevenMoved}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1E1E25] border border-white/[0.12] text-xs font-semibold text-emerald-400 hover:bg-[#272730] disabled:opacity-40 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {trade.isBreakevenMoved ? 'SL @ BEP' : 'SL to BEP'}
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenQuickClose}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white whitespace-nowrap cursor-pointer"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Quick Close
+              </button>
+            </div>
+          )}
+
+          {/* Right PnL Readout */}
+          <div className="order-2 xl:order-3 text-left sm:text-right shrink-0">
             <div className="text-[11px] text-zinc-500">
               {trade.status === 'RUN' ? 'Floating + Partial PnL' : 'Net Realized PnL'}
             </div>
             <div
-              className={`font-num text-2xl sm:text-3xl font-bold mt-0.5 ${
+              className={`font-num text-2xl font-bold leading-tight mt-0.5 ${
                 displayedPnl > 0 ? 'text-emerald-400' : displayedPnl < 0 ? 'text-rose-400' : 'text-[#F4F4F5]'
               }`}
             >
               {formatMoney(displayedPnl, data.settings.displayCurrency, privacyMode, { signed: true })}
             </div>
-            <div className="font-num text-xs text-zinc-400 mt-1">
+            <div className="font-num text-xs text-zinc-400 mt-0.5">
               {formatR(displayedR)} ·{' '}
               {formatPercent(
                 trade.status === 'RUN' ? latestMtm?.unrealizedPnlPercent ?? 0 : trade.pnlPercent
@@ -512,369 +530,378 @@ export function TradeDetail({
             </div>
           </div>
         </div>
-
-        {/* Quick Actions for RUN positions */}
-        {trade.status === 'RUN' && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mt-5 pt-5 border-t border-white/[0.06]">
-            <button
-              type="button"
-              onClick={() => {
-                setMtmPrice(String(latestMtm?.markPrice ?? trade.entryPrice));
-                setActiveAction('MTM');
-              }}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl bg-[#1D1D22] text-xs font-semibold text-[#F4F4F5] hover:bg-[#26262E] cursor-pointer"
-            >
-              <Activity className="h-3.5 w-3.5" />
-              MTM
-            </button>
-            <button
-              type="button"
-              disabled={remainingPct <= 0}
-              onClick={handleOpenPartial}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl bg-[#1D1D22] text-xs font-semibold text-[#F4F4F5] hover:bg-[#26262E] disabled:opacity-40 cursor-pointer"
-            >
-              <Layers className="h-3.5 w-3.5" />
-              Partial TP
-            </button>
-            <button
-              type="button"
-              onClick={handleMoveSlToBep}
-              disabled={trade.isBreakevenMoved}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl bg-[#1D1D22] text-xs font-semibold text-emerald-400 hover:bg-emerald-500/15 disabled:opacity-40 cursor-pointer"
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {trade.isBreakevenMoved ? 'SL @ BEP' : 'SL to BEP'}
-            </button>
-            <button
-              type="button"
-              onClick={handleOpenQuickClose}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white cursor-pointer"
-            >
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Quick Close
-            </button>
-          </div>
-        )}
       </div>
 
-      {/* Setup Metrics Grid */}
-      <div className="bento-card p-5">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-sm font-semibold text-[#F4F4F5]">Setup Metrics</h2>
-          {trade.status === 'RUN' && (
-            <span className="font-num text-xs text-zinc-400">Open Size: {remainingPct}%</span>
-          )}
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-          <div>
-            <div className="text-[11px] text-zinc-500">Entry Price</div>
-            <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
-              {formatPrice(trade.entryPrice)}
+      {/* Main 12-Column Zero-Scroll Desktop Bento Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
+        {/* Left Column (7 cols) */}
+        <div className="lg:col-span-7 flex flex-col gap-3.5 min-w-0">
+          {/* Setup Metrics Grid */}
+          <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-4">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-sm font-semibold text-[#F4F4F5]">Setup Metrics</h2>
+              {trade.status === 'RUN' && (
+                <span className="font-num text-xs text-zinc-400">Open Size: {remainingPct}%</span>
+              )}
             </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-zinc-500">Stop Loss</div>
-            <div className="font-num text-sm font-semibold text-rose-400 mt-0.5">
-              {formatPrice(trade.stopLossPrice)}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-zinc-500">Take Profit</div>
-            <div className="font-num text-sm font-semibold text-emerald-400 mt-0.5">
-              {formatPrice(trade.takeProfitPrice)}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-zinc-500">
-              {trade.status === 'RUN' ? 'Latest Mark' : 'Exit Price'}
-            </div>
-            <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
-              {formatPrice(trade.status === 'RUN' ? latestMtm?.markPrice : trade.exitPrice)}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-zinc-500">Risk ({trade.riskPercent}%)</div>
-            <div className="font-num text-sm font-semibold text-amber-400 mt-0.5">
-              {formatMoney(sizing.riskDollar, data.settings.displayCurrency, privacyMode)}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-zinc-500">Position Size</div>
-            <div className="font-num text-sm font-semibold text-zinc-200 mt-0.5">
-              {formatMoney(sizing.positionSizeUsd, data.settings.displayCurrency, privacyMode, { compact: true })}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-zinc-500">Est. R:R</div>
-            <div className="font-num text-sm font-semibold text-zinc-200 mt-0.5">
-              {sizing.estRR ? `1 : ${sizing.estRR.toFixed(2)}` : '—'}
-            </div>
-          </div>
-          <div>
-            <div className="text-[11px] text-zinc-500">Fee / Funding</div>
-            <div className="font-num text-sm font-semibold text-zinc-300 mt-0.5">
-              {formatMoney(trade.feeDollar, data.settings.displayCurrency, privacyMode)} /{' '}
-              {formatMoney(trade.fundingDollar, data.settings.displayCurrency, privacyMode, { signed: true })}
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* MTM Tracking Chart & History */}
-      <div className="bento-card p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[#F4F4F5]">Mark-to-Market (MTM)</h2>
-          <span className="font-num text-xs text-zinc-500">{tradeMtms.length} snapshots</span>
-        </div>
-
-        {mtmChart ? (
-          <div className="rounded-2xl bg-[#09090B] border border-white/[0.06] p-3">
-            <svg viewBox={`0 0 ${mtmChart.w} ${mtmChart.h}`} className="w-full h-36 overflow-visible">
-              <line
-                x1="12"
-                x2={mtmChart.w - 12}
-                y1={mtmChart.zeroY}
-                y2={mtmChart.zeroY}
-                stroke="rgba(255,255,255,0.12)"
-                strokeDasharray="3 3"
-              />
-              <path
-                d={mtmChart.pathD}
-                fill="none"
-                stroke={mtmChart.isPositive ? '#10B981' : '#F43F5E'}
-                strokeWidth="2.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              {mtmChart.points.map((pt) => (
-                <circle
-                  key={pt.m.id}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r="4"
-                  fill={pt.m.unrealizedPnlDollar >= 0 ? '#10B981' : '#F43F5E'}
-                  stroke="#09090B"
-                  strokeWidth="2"
-                />
-              ))}
-            </svg>
-          </div>
-        ) : (
-          <p className="text-xs text-zinc-500">
-            {tradeMtms.length === 1
-              ? 'Log one more MTM snapshot to plot the unrealized PnL trajectory.'
-              : 'No MTM updates recorded yet.'}
-          </p>
-        )}
-
-        {tradeMtms.length > 0 && (
-          <div className="divide-y divide-white/[0.06]">
-            {[...tradeMtms].reverse().map((m) => (
-              <div key={m.id} className="flex items-center justify-between py-2.5 text-xs gap-3">
-                <div>
-                  <div className="font-num font-semibold text-[#F4F4F5]">
-                    Mark {formatPrice(m.markPrice)}
-                  </div>
-                  <div className="text-zinc-500 mt-0.5">
-                    {formatDateTime(m.timestampMillis)}
-                    {m.note ? ` · ${m.note}` : ''}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div
-                    className={`font-num font-semibold ${
-                      m.unrealizedPnlDollar >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                  >
-                    {formatMoney(m.unrealizedPnlDollar, data.settings.displayCurrency, privacyMode, {
-                      signed: true,
-                    })}
-                  </div>
-                  <div className="font-num text-[11px] text-zinc-500">{formatR(m.unrealizedPnlR)}</div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2.5">
+              <div>
+                <div className="text-[11px] text-zinc-500">Entry Price</div>
+                <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
+                  {formatPrice(trade.entryPrice)}
                 </div>
               </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Partial TP Scale-Out History */}
-      <div className="bento-card p-5 space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-[#F4F4F5]">Partial TP Scale-Outs</h2>
-          <span className="font-num text-xs text-zinc-500">
-            {100 - remainingPct}% scaled out
-          </span>
-        </div>
-
-        {tradePartials.length === 0 ? (
-          <p className="text-xs text-zinc-500">No partial exits logged for this position.</p>
-        ) : (
-          <div className="divide-y divide-white/[0.06]">
-            {tradePartials.map((pe) => (
-              <div key={pe.id} className="flex items-center justify-between py-2.5 text-xs gap-3">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-[#F4F4F5]">{pe.label}</span>
-                    <span className="font-num text-zinc-400">{pe.closedPercent}% @ {formatPrice(pe.exitPrice)}</span>
-                  </div>
-                  <div className="text-zinc-500 mt-0.5">
-                    {formatDateTime(pe.timestampMillis)}
-                    {pe.note ? ` · ${pe.note}` : ''}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div
-                    className={`font-num font-semibold ${
-                      pe.realizedPnlDollar >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                  >
-                    {formatMoney(pe.realizedPnlDollar, data.settings.displayCurrency, privacyMode, {
-                      signed: true,
-                    })}
-                  </div>
-                  <div className="font-num text-[11px] text-zinc-500">{formatR(pe.realizedPnlR)}</div>
+              <div>
+                <div className="text-[11px] text-zinc-500">Stop Loss</div>
+                <div className="font-num text-sm font-semibold text-rose-400 mt-0.5">
+                  {formatPrice(trade.stopLossPrice)}
                 </div>
               </div>
-            ))}
+              <div>
+                <div className="text-[11px] text-zinc-500">Take Profit</div>
+                <div className="font-num text-sm font-semibold text-emerald-400 mt-0.5">
+                  {formatPrice(trade.takeProfitPrice)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-zinc-500">
+                  {trade.status === 'RUN' ? 'Latest Mark' : 'Exit Price'}
+                </div>
+                <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
+                  {formatPrice(trade.status === 'RUN' ? latestMtm?.markPrice : trade.exitPrice)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-zinc-500">Risk ({trade.riskPercent}%)</div>
+                <div className="font-num text-sm font-semibold text-amber-400 mt-0.5">
+                  {formatMoney(sizing.riskDollar, data.settings.displayCurrency, privacyMode)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-zinc-500">Position Size</div>
+                <div className="font-num text-sm font-semibold text-zinc-200 mt-0.5">
+                  {formatMoney(sizing.positionSizeUsd, data.settings.displayCurrency, privacyMode, { compact: true })}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-zinc-500">Est. R:R</div>
+                <div className="font-num text-sm font-semibold text-zinc-200 mt-0.5">
+                  {sizing.estRR ? `1 : ${sizing.estRR.toFixed(2)}` : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-zinc-500">Fee / Funding</div>
+                <div className="font-num text-sm font-semibold text-zinc-300 mt-0.5">
+                  {formatMoney(trade.feeDollar, data.settings.displayCurrency, privacyMode)} /{' '}
+                  {formatMoney(trade.fundingDollar, data.settings.displayCurrency, privacyMode, { signed: true })}
+                </div>
+              </div>
+            </div>
           </div>
-        )}
-      </div>
 
-      {/* Before / After / Split Chart Comparison */}
-      <div className="bento-card p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold text-[#F4F4F5]">Chart Comparison</h2>
-          <div className="flex items-center gap-2">
-            {trade.chartLink && (
-              <a
-                href={trade.chartLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#1D1D22] text-[11px] font-medium text-zinc-300 hover:text-white"
-              >
-                Chart Link
-                <ExternalLink className="h-3 w-3" />
-              </a>
-            )}
-            <div className="inline-flex rounded-full bg-[#1D1D22] p-1">
-              {(['BEFORE', 'AFTER', 'SPLIT'] as const).map((m) => (
+          {/* Middle Split Row: MTM (7 cols) + Partial TP (5 cols) */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+            {/* Mark-to-Market (MTM) */}
+            <div className="md:col-span-7 rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-4 flex flex-col gap-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[#F4F4F5]">Mark-to-Market (MTM)</h2>
+                <span className="font-num text-xs text-zinc-500 shrink-0">{tradeMtms.length} snapshots</span>
+              </div>
+
+              {mtmChart ? (
+                <div className="rounded-2xl bg-[#111116] border border-white/[0.08] p-2.5">
+                  <svg viewBox={`0 0 ${mtmChart.w} ${mtmChart.h}`} className="w-full h-28 overflow-visible">
+                    <line
+                      x1="12"
+                      x2={mtmChart.w - 12}
+                      y1={mtmChart.zeroY}
+                      y2={mtmChart.zeroY}
+                      stroke="rgba(255,255,255,0.12)"
+                      strokeDasharray="3 3"
+                    />
+                    <path
+                      d={mtmChart.pathD}
+                      fill="none"
+                      stroke={mtmChart.isPositive ? '#10B981' : '#F43F5E'}
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                    {mtmChart.points.map((pt) => (
+                      <circle
+                        key={pt.m.id}
+                        cx={pt.x}
+                        cy={pt.y}
+                        r="4"
+                        fill={pt.m.unrealizedPnlDollar >= 0 ? '#10B981' : '#F43F5E'}
+                        stroke="#111116"
+                        strokeWidth="2"
+                      />
+                    ))}
+                  </svg>
+                </div>
+              ) : (
+                <div className="rounded-2xl bg-[#111116] border border-white/[0.08] px-3 py-4 text-center">
+                  <p className="text-xs text-zinc-500">
+                    {tradeMtms.length === 1
+                      ? 'Log one more MTM snapshot to plot the unrealized PnL trajectory.'
+                      : 'No MTM updates recorded yet.'}
+                  </p>
+                </div>
+              )}
+
+              {tradeMtms.length > 0 && (
+                <div className="max-h-[120px] overflow-y-auto obsidian-scroll divide-y divide-white/[0.06] pr-1">
+                  {[...tradeMtms].reverse().map((m) => (
+                    <div key={m.id} className="flex items-center justify-between py-1.5 text-xs gap-3">
+                      <div className="min-w-0">
+                        <div className="font-num font-semibold text-[#F4F4F5] truncate">
+                          Mark {formatPrice(m.markPrice)}
+                        </div>
+                        <div className="text-[11px] text-zinc-500 truncate mt-0.5">
+                          {formatDateTime(m.timestampMillis)}
+                          {m.note ? ` · ${m.note}` : ''}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div
+                          className={`font-num font-semibold ${
+                            m.unrealizedPnlDollar >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {formatMoney(m.unrealizedPnlDollar, data.settings.displayCurrency, privacyMode, {
+                            signed: true,
+                          })}
+                        </div>
+                        <div className="font-num text-[11px] text-zinc-500">{formatR(m.unrealizedPnlR)}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Partial TP Scale-Outs */}
+            <div className="md:col-span-5 rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-4 flex flex-col gap-2.5 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[#F4F4F5]">Partial TP</h2>
+                <span className="font-num text-xs text-zinc-500 shrink-0">
+                  {100 - remainingPct}% scaled out
+                </span>
+              </div>
+
+              {tradePartials.length === 0 ? (
+                <div className="flex-1 flex items-center justify-center rounded-2xl bg-[#111116] border border-white/[0.08] p-4 text-center">
+                  <p className="text-xs text-zinc-500">No partial exits logged for this position.</p>
+                </div>
+              ) : (
+                <div className="max-h-[235px] overflow-y-auto obsidian-scroll divide-y divide-white/[0.06] pr-1">
+                  {tradePartials.map((pe) => (
+                    <div key={pe.id} className="flex items-center justify-between py-1.5 text-xs gap-2.5">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-semibold text-[#F4F4F5]">{pe.label}</span>
+                          <span className="font-num text-zinc-400">{pe.closedPercent}% @ {formatPrice(pe.exitPrice)}</span>
+                        </div>
+                        <div className="text-[11px] text-zinc-500 truncate mt-0.5">
+                          {formatDateTime(pe.timestampMillis)}
+                          {pe.note ? ` · ${pe.note}` : ''}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div
+                          className={`font-num font-semibold ${
+                            pe.realizedPnlDollar >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                          }`}
+                        >
+                          {formatMoney(pe.realizedPnlDollar, data.settings.displayCurrency, privacyMode, {
+                            signed: true,
+                          })}
+                        </div>
+                        <div className="font-num text-[11px] text-zinc-500">{formatR(pe.realizedPnlR)}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Psychology & Notes */}
+          <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-zinc-400">Before Execution</div>
+              <div className="text-xs text-zinc-300 leading-relaxed">
+                {trade.reasonBefore || <span className="text-zinc-600">No thesis recorded.</span>}
+              </div>
+              <div className="text-xs text-zinc-500">
+                Emotion: <span className="text-zinc-200 font-medium">{trade.emotionBefore || '—'}</span>
+              </div>
+            </div>
+            <div className="flex flex-col justify-between gap-2 sm:border-l sm:border-white/[0.06] sm:pl-4">
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-zinc-400">Post-Trade Review</div>
+                <div className="text-xs text-zinc-300 leading-relaxed">
+                  {trade.lessonLearned || <span className="text-zinc-600">No post-trade lesson yet.</span>}
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <div className="flex flex-wrap items-center gap-4 text-xs text-zinc-500">
+                  <span>
+                    Emotion: <span className="text-zinc-200 font-medium">{trade.emotionAfter || '—'}</span>
+                  </span>
+                  <span>
+                    Grade: <span className="font-num text-[#F4F4F5] font-semibold">{trade.grade || '—'}</span>
+                  </span>
+                </div>
+                <div className="flex items-center justify-end gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onEdit(trade)}
+                    title="Edit trade"
+                    aria-label="Edit trade"
+                    className="p-2 rounded-full bg-[#1E1E25] border border-white/[0.10] text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors cursor-pointer"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveAction('DELETE')}
+                    title="Delete trade"
+                    aria-label="Delete trade"
+                    className="p-2 rounded-full bg-[#1E1E25] border border-white/[0.10] text-zinc-300 hover:text-rose-400 hover:bg-[#272730] transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Column (5 cols): Full-Height Chart Comparison */}
+        <div className="lg:col-span-5 flex flex-col min-w-0">
+          <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-4 flex-1 flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-[#F4F4F5]">Chart Comparison</h2>
                 <button
-                  key={m}
                   type="button"
-                  onClick={() => setChartTab(m)}
-                  className={`px-3 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
-                    chartTab === m ? 'bg-[#F4F4F5] text-[#09090B]' : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
+                  onClick={() => setAiReviewOpen(true)}
+                  title="AI Trade Review"
+                  aria-label="AI Trade Review"
+                  className="p-1.5 rounded-full bg-[#F4F4F5] text-[#09090B] hover:bg-white transition-colors cursor-pointer"
                 >
-                  {m === 'BEFORE' ? 'Before' : m === 'AFTER' ? 'After' : 'Split'}
+                  <Sparkles className="h-3.5 w-3.5" />
                 </button>
-              ))}
+              </div>
+              <div className="flex items-center gap-2">
+                {trade.chartLink && (
+                  <a
+                    href={trade.chartLink}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[#1E1E25] border border-white/[0.12] text-[11px] font-medium text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors"
+                  >
+                    Chart Link
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+                <div className="inline-flex rounded-full bg-[#22222A] border border-white/[0.08] p-0.5">
+                  {(['BEFORE', 'AFTER', 'SPLIT'] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setChartTab(m)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                        chartTab === m ? 'bg-[#F4F4F5] text-[#09090B]' : 'text-zinc-400 hover:text-zinc-200'
+                      }`}
+                    >
+                      {m === 'BEFORE' ? 'Before' : m === 'AFTER' ? 'After' : 'Split'}
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
 
-        {!hasCharts ? (
-          <div className="rounded-2xl bg-[#09090B] border border-white/[0.06] p-8 text-center">
-            <p className="text-xs text-zinc-500">
-              No chart screenshots attached. Click <span className="text-zinc-300">Edit</span> to upload Before &amp; After charts.
-            </p>
-          </div>
-        ) : chartTab === 'SPLIT' && trade.screenshotPath && trade.afterScreenshotPath ? (
-          <div className="space-y-2.5">
-            <div className="relative w-full h-64 sm:h-80 rounded-2xl overflow-hidden bg-[#09090B] border border-white/[0.08] select-none">
-              <img
-                src={trade.afterScreenshotPath}
-                alt="After trade chart"
-                referrerPolicy="no-referrer"
-                className="absolute inset-0 w-full h-full object-contain"
-              />
-              <div
-                className="absolute inset-0 overflow-hidden"
-                style={{ clipPath: `inset(0 ${100 - splitPos}% 0 0)` }}
-              >
-                <img
-                  src={trade.screenshotPath}
-                  alt="Before trade chart"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-contain"
+            {!hasCharts ? (
+              <div className="flex-1 min-h-[260px] flex items-center justify-center rounded-2xl bg-[#111116] border border-white/[0.08] p-6 text-center">
+                <p className="text-xs text-zinc-500">
+                  No chart screenshots attached. Click <span className="text-zinc-300">Edit</span> to upload Before &amp; After charts.
+                </p>
+              </div>
+            ) : chartTab === 'SPLIT' && trade.screenshotPath && trade.afterScreenshotPath ? (
+              <div className="flex-1 min-h-[260px] flex flex-col gap-2.5">
+                <div className="relative flex-1 min-h-[220px] w-full rounded-2xl overflow-hidden bg-[#111116] border border-white/[0.08] select-none">
+                  <img
+                    src={trade.afterScreenshotPath}
+                    alt="After trade chart"
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-contain"
+                  />
+                  <div
+                    className="absolute inset-0 overflow-hidden"
+                    style={{ clipPath: `inset(0 ${100 - splitPos}% 0 0)` }}
+                  >
+                    <img
+                      src={trade.screenshotPath}
+                      alt="Before trade chart"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                  <div
+                    className="absolute top-0 bottom-0 w-0.5 bg-[#F4F4F5]"
+                    style={{ left: `${splitPos}%` }}
+                  />
+                  <span className="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold text-zinc-200">
+                    Before
+                  </span>
+                  <span className="absolute top-3 right-3 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold text-zinc-200">
+                    After
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={95}
+                  value={splitPos}
+                  onChange={(e) => setSplitPos(Number(e.target.value))}
+                  className="w-full accent-[#F4F4F5] cursor-pointer shrink-0"
+                  aria-label="Split chart comparison slider"
                 />
               </div>
-              <div
-                className="absolute top-0 bottom-0 w-0.5 bg-[#F4F4F5]"
-                style={{ left: `${splitPos}%` }}
-              />
-              <span className="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold text-zinc-200">
-                Before
-              </span>
-              <span className="absolute top-3 right-3 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold text-zinc-200">
-                After
-              </span>
-            </div>
-            <input
-              type="range"
-              min={5}
-              max={95}
-              value={splitPos}
-              onChange={(e) => setSplitPos(Number(e.target.value))}
-              className="w-full accent-[#F4F4F5] cursor-pointer"
-              aria-label="Split chart comparison slider"
-            />
-          </div>
-        ) : (
-          <div className="rounded-2xl overflow-hidden bg-[#09090B] border border-white/[0.06] min-h-[200px] flex items-center justify-center">
-            {chartTab === 'BEFORE' ? (
-              trade.screenshotPath ? (
-                <img
-                  src={trade.screenshotPath}
-                  alt="Before trade chart"
-                  referrerPolicy="no-referrer"
-                  className="w-full max-h-80 object-contain"
-                />
-              ) : (
-                <span className="text-xs text-zinc-500">No Before screenshot uploaded</span>
-              )
-            ) : chartTab === 'AFTER' ? (
-              trade.afterScreenshotPath ? (
-                <img
-                  src={trade.afterScreenshotPath}
-                  alt="After trade chart"
-                  referrerPolicy="no-referrer"
-                  className="w-full max-h-80 object-contain"
-                />
-              ) : (
-                <span className="text-xs text-zinc-500">No After screenshot uploaded</span>
-              )
             ) : (
-              <span className="text-xs text-zinc-500">Upload both Before &amp; After screenshots to use Split view</span>
+              <div className="flex-1 min-h-[260px] flex items-center justify-center rounded-2xl bg-[#111116] border border-white/[0.08] overflow-hidden p-2">
+                {chartTab === 'BEFORE' ? (
+                  trade.screenshotPath ? (
+                    <img
+                      src={trade.screenshotPath}
+                      alt="Before trade chart"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full max-h-[420px] object-contain"
+                    />
+                  ) : (
+                    <span className="text-xs text-zinc-500">No Before screenshot uploaded</span>
+                  )
+                ) : chartTab === 'AFTER' ? (
+                  trade.afterScreenshotPath ? (
+                    <img
+                      src={trade.afterScreenshotPath}
+                      alt="After trade chart"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full max-h-[420px] object-contain"
+                    />
+                  ) : (
+                    <span className="text-xs text-zinc-500">No After screenshot uploaded</span>
+                  )
+                ) : (
+                  <span className="text-xs text-zinc-500 text-center px-4">
+                    Upload both Before &amp; After screenshots to use Split view
+                  </span>
+                )}
+              </div>
             )}
-          </div>
-        )}
-      </div>
-
-      {/* Psychology & Notes */}
-      <div className="bento-card p-5 grid grid-cols-1 sm:grid-cols-2 gap-5">
-        <div className="space-y-3">
-          <div className="text-xs font-semibold text-zinc-400">Before Execution</div>
-          <div className="text-xs text-zinc-300 leading-relaxed">
-            {trade.reasonBefore || <span className="text-zinc-600">No thesis recorded.</span>}
-          </div>
-          <div className="text-xs text-zinc-500">
-            Emotion: <span className="text-zinc-200 font-medium">{trade.emotionBefore || '—'}</span>
-          </div>
-        </div>
-        <div className="space-y-3 sm:border-l sm:border-white/[0.06] sm:pl-5">
-          <div className="text-xs font-semibold text-zinc-400">Post-Trade Review</div>
-          <div className="text-xs text-zinc-300 leading-relaxed">
-            {trade.lessonLearned || <span className="text-zinc-600">No post-trade lesson yet.</span>}
-          </div>
-          <div className="flex items-center gap-4 text-xs text-zinc-500">
-            <span>
-              Emotion: <span className="text-zinc-200 font-medium">{trade.emotionAfter || '—'}</span>
-            </span>
-            <span>
-              Grade: <span className="font-num text-[#F4F4F5] font-semibold">{trade.grade || '—'}</span>
-            </span>
           </div>
         </div>
       </div>

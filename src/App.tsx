@@ -12,6 +12,10 @@ import {
 } from 'lucide-react';
 import { AccountsCapitalManager } from './components/AccountsCapitalManager';
 import { CloudBackupModal } from './components/CloudBackupModal';
+import {
+  DesktopAccountPopover,
+  DesktopSettingsMenuPopover,
+} from './components/DesktopSidebarPopovers';
 import { JournalLogo } from './components/JournalLogo';
 import { MarketTab } from './components/MarketTab';
 import { RecapTab } from './components/RecapTab';
@@ -32,6 +36,7 @@ import {
 } from './services/firebase';
 import {
   JournalDataV9,
+  JournalSettings,
   MainTab,
   MarketType,
   RuleCheckStatus,
@@ -57,9 +62,18 @@ export default function App() {
     }
   });
 
-  // Full-screen overlay views
+  // Overlay views & desktop sidebar popovers
   const [scalpOpen, setScalpOpen] = useState(false);
   const [settingsSubPage, setSettingsSubPage] = useState<SettingsSubPage | null>(null);
+  const [openedSettingsFromHome, setOpenedSettingsFromHome] = useState(false);
+  const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
+  const [accountPopoverOpen, setAccountPopoverOpen] = useState(false);
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+
+  const settingsTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const accountTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const settingsPopoverRef = useRef<HTMLDivElement | null>(null);
+  const accountPopoverRef = useRef<HTMLDivElement | null>(null);
 
   // Selected in-tab trade details
   const [selectedFutureTradeId, setSelectedFutureTradeId] = useState<string | null>(null);
@@ -98,7 +112,6 @@ export default function App() {
   const [syncStatusMessage, setSyncStatusMessage] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [cloudBackupPreview, setCloudBackupPreview] = useState<CloudBackupPreview | null>(null);
-  const [sidebarSigningIn, setSidebarSigningIn] = useState(false);
 
   // Track mutations for 3-second debounced auto-sync (skip auto-upload immediately after restoring from cloud)
   const [mutationTick, setMutationTick] = useState(0);
@@ -261,6 +274,15 @@ export default function App() {
     onRestoreCloud: handleRestoreCloudClick,
   };
 
+  const setPrivacyModeValue = useCallback((next: boolean) => {
+    setPrivacyMode(next);
+    try {
+      localStorage.setItem(PRIVACY_KEY, String(next));
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const togglePrivacy = useCallback(() => {
     setPrivacyMode((prev) => {
       const next = !prev;
@@ -273,15 +295,67 @@ export default function App() {
     });
   }, []);
 
+  const updateSettings = useCallback(
+    (patch: Partial<JournalSettings>) => {
+      updateData((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, ...patch },
+      }));
+    },
+    [updateData]
+  );
+
+  // Dismiss desktop Settings & Account popovers on outside click or Escape
+  useEffect(() => {
+    if (!settingsMenuOpen && !accountPopoverOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSettingsMenuOpen(false);
+        setAccountPopoverOpen(false);
+      }
+    };
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (settingsMenuOpen) {
+        const inPopover = settingsPopoverRef.current?.contains(target);
+        const inTrigger = settingsTriggerRef.current?.contains(target);
+        if (!inPopover && !inTrigger) {
+          setSettingsMenuOpen(false);
+        }
+      }
+      if (accountPopoverOpen) {
+        const inPopover = accountPopoverRef.current?.contains(target);
+        const inTrigger = accountTriggerRef.current?.contains(target);
+        if (!inPopover && !inTrigger) {
+          setAccountPopoverOpen(false);
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleMouseDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleMouseDown);
+    };
+  }, [settingsMenuOpen, accountPopoverOpen]);
+
   const riskStatus = useMemo(() => evaluateRiskStatus(data, nowMillis), [data, nowMillis]);
   const totalBalance = useMemo(() => getTotalBalance(data), [data]);
 
-  const hasLiveTimer = useMemo(() => {
-    const lockActive =
+  const isRiskEditLocked = useMemo(
+    () =>
       data.settings.lastRiskLimitSavedAtMillis > 0 &&
-      data.settings.lastRiskLimitSavedAtMillis + 24 * 3600 * 1000 > nowMillis;
-    return riskStatus.cooldownRemainingMs > 0 || lockActive;
-  }, [data.settings.lastRiskLimitSavedAtMillis, riskStatus.cooldownRemainingMs, nowMillis]);
+      data.settings.lastRiskLimitSavedAtMillis + 24 * 3600 * 1000 > nowMillis,
+    [data.settings.lastRiskLimitSavedAtMillis, nowMillis]
+  );
+
+  const hasLiveTimer = useMemo(
+    () => riskStatus.cooldownRemainingMs > 0 || isRiskEditLocked,
+    [riskStatus.cooldownRemainingMs, isRiskEditLocked]
+  );
 
   useEffect(() => {
     if (!hasLiveTimer) return;
@@ -291,7 +365,18 @@ export default function App() {
 
   const lang = data.settings.appLanguage;
 
+  const handleSelectMainTab = (tab: MainTab) => {
+    setSettingsSubPage(null);
+    setSettingsMenuOpen(false);
+    setAccountPopoverOpen(false);
+    setActiveTab(tab);
+    if (tab === 'FUTURE') setSelectedFutureTradeId(null);
+    if (tab === 'SPOT') setSelectedSpotTradeId(null);
+  };
+
   const handleOpenScalp = () => {
+    setSettingsMenuOpen(false);
+    setAccountPopoverOpen(false);
     if (riskStatus.futureBreaches.length > 0) {
       setRiskLockMarket('FUTURE');
       return;
@@ -386,36 +471,13 @@ export default function App() {
     setSelectedFutureTradeId(trade.id);
   };
 
-  // Full-screen Settings View
-  if (settingsSubPage !== null) {
-    return (
-      <>
-        <SettingsView
-          data={data}
-          initialSubPage={settingsSubPage}
-          privacyMode={privacyMode}
-          nowMillis={nowMillis}
-          cloudSync={cloudSyncControls}
-          onTogglePrivacy={togglePrivacy}
-          onBack={() => setSettingsSubPage(null)}
-          onUpdateData={updateData}
-        />
-        <CloudBackupModal
-          backup={cloudBackupPreview}
-          onRestore={handleConfirmRestoreCloud}
-          onKeepLocal={handleKeepLocalBackup}
-        />
-      </>
-    );
-  }
-
   const formattedBalance = formatMoney(totalBalance, data.settings.displayCurrency, privacyMode);
   const futureLocked = riskStatus.futureBreaches.length > 0;
   const showScalpShortcut = data.settings.showScalpShortcut !== false;
 
   return (
     <div className="min-h-screen bg-[#09090B] text-[#F4F4F5] flex">
-      {/* Desktop Left Sidebar (EXACTLY 4 tabs + ScalpTrade — NO extra tabs) */}
+      {/* Desktop Left Sidebar (EXACTLY 4 tabs + ScalpTrade — ALWAYS visible on desktop) */}
       <aside className="hidden md:flex md:flex-col md:w-[228px] md:shrink-0 md:fixed md:inset-y-0 md:left-0 bg-[#141418] border-r border-white/[0.10] px-3 py-5 z-30">
         {/* Brand + Compact Balance Pill underneath (NO Equity label, NO pulsing dot) */}
         <div className="flex items-start gap-2.5 px-1.5 mb-6">
@@ -434,9 +496,9 @@ export default function App() {
         <nav className="flex-1 space-y-1" aria-label="Primary navigation">
           <button
             type="button"
-            onClick={() => setActiveTab('RULES')}
+            onClick={() => handleSelectMainTab('RULES')}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
-              activeTab === 'RULES'
+              activeTab === 'RULES' && settingsSubPage === null
                 ? 'bg-[#23232B] text-white border border-white/[0.10]'
                 : 'text-zinc-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
             }`}
@@ -447,12 +509,9 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('FUTURE');
-              setSelectedFutureTradeId(null);
-            }}
+            onClick={() => handleSelectMainTab('FUTURE')}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
-              activeTab === 'FUTURE'
+              activeTab === 'FUTURE' && settingsSubPage === null
                 ? 'bg-[#23232B] text-white border border-white/[0.10]'
                 : 'text-zinc-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
             }`}
@@ -481,12 +540,9 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('SPOT');
-              setSelectedSpotTradeId(null);
-            }}
+            onClick={() => handleSelectMainTab('SPOT')}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
-              activeTab === 'SPOT'
+              activeTab === 'SPOT' && settingsSubPage === null
                 ? 'bg-[#23232B] text-white border border-white/[0.10]'
                 : 'text-zinc-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
             }`}
@@ -497,9 +553,9 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setActiveTab('RECAP')}
+            onClick={() => handleSelectMainTab('RECAP')}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
-              activeTab === 'RECAP'
+              activeTab === 'RECAP' && settingsSubPage === null
                 ? 'bg-[#23232B] text-white border border-white/[0.10]'
                 : 'text-zinc-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
             }`}
@@ -512,78 +568,68 @@ export default function App() {
         {/* Unified Bottom Google Account + Privacy Eye + Settings Box on Desktop Sidebar */}
         <div className="pt-3 border-t border-white/[0.08]">
           <div className="w-full rounded-xl bg-[#1C1C23] border border-white/[0.10] px-2.5 py-2 flex items-center justify-between gap-2">
-            {authUser ? (
-              <button
-                type="button"
-                onClick={() => setSettingsSubPage('HOME')}
-                className="flex items-center gap-2 flex-1 min-w-0 text-left hover:opacity-90 transition-opacity cursor-pointer"
-                title="Open Cloud Sync & Settings"
-              >
-                {authUser.photoURL ? (
-                  <img
-                    src={authUser.photoURL}
-                    alt={authUser.displayName ?? 'Google Account'}
-                    referrerPolicy="no-referrer"
-                    className="w-6 h-6 rounded-full object-cover shrink-0 border border-white/[0.1]"
-                  />
-                ) : (
-                  <div className="w-6 h-6 rounded-full bg-[#1D1D22] border border-white/[0.1] flex items-center justify-center text-[10px] font-semibold text-zinc-200 shrink-0">
-                    {(authUser.displayName ?? authUser.email ?? 'U').slice(0, 1).toUpperCase()}
-                  </div>
-                )}
-                <span className="text-xs font-medium text-zinc-100 truncate min-w-0">
-                  {authUser.displayName || 'Google Account'}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled={sidebarSigningIn}
-                onClick={async () => {
-                  setSidebarSigningIn(true);
-                  setSyncError(null);
-                  try {
-                    await handleSignInGoogle();
-                  } catch (err) {
-                    const message = err instanceof Error ? err.message : 'Google sign-in failed.';
-                    if (!message.includes('popup-closed-by-user')) {
-                      setSyncError(message);
-                      setSettingsSubPage('HOME');
-                    }
-                  } finally {
-                    setSidebarSigningIn(false);
-                  }
-                }}
-                className="flex items-center gap-2 flex-1 min-w-0 text-left hover:opacity-90 disabled:opacity-60 transition-opacity cursor-pointer"
-                title="Sign in with Google"
-              >
-                <svg
-                  viewBox="0 0 24 24"
-                  className="h-4 w-4 shrink-0"
-                  aria-hidden="true"
-                >
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.04c1.68 0 3.19.58 4.38 1.71l3.28-3.28C17.68 1.62 15.08.6 12 .6 7.45.6 3.53 3.21 1.64 7.01l3.82 2.96C6.37 7.12 8.96 5.04 12 5.04z"
-                  />
-                  <path
-                    fill="#4285F4"
-                    d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-1.99 3.72-4.93 3.72-8.69z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.46 14.03a6.94 6.94 0 0 1 0-4.06L1.64 7.01a11.4 11.4 0 0 0 0 9.98l3.82-2.96z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23.4c3.24 0 5.95-1.07 7.94-2.91l-3.7-2.87c-1.07.72-2.45 1.15-4.24 1.15-3.04 0-5.63-2.08-6.54-4.93l-3.82 2.96C3.53 20.79 7.45 23.4 12 23.4z"
-                  />
-                </svg>
-                <span className="text-xs font-medium text-zinc-200 truncate min-w-0">
-                  {sidebarSigningIn ? 'Signing in...' : 'Sign in'}
-                </span>
-              </button>
-            )}
+            <button
+              ref={accountTriggerRef}
+              type="button"
+              onClick={() => {
+                setSettingsMenuOpen(false);
+                setAccountPopoverOpen((prev) => !prev);
+              }}
+              aria-expanded={accountPopoverOpen}
+              aria-haspopup="dialog"
+              className={`flex items-center gap-2 flex-1 min-w-0 text-left rounded-lg px-1 py-0.5 -mx-1 transition-colors cursor-pointer ${
+                accountPopoverOpen ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]'
+              }`}
+              title={authUser ? 'Account & Cloud Sync' : 'Sign in & Cloud Sync'}
+            >
+              {authUser ? (
+                <>
+                  {authUser.photoURL ? (
+                    <img
+                      src={authUser.photoURL}
+                      alt={authUser.displayName ?? 'Google Account'}
+                      referrerPolicy="no-referrer"
+                      className="w-6 h-6 rounded-full object-cover shrink-0 border border-white/[0.1]"
+                    />
+                  ) : (
+                    <div className="w-6 h-6 rounded-full bg-[#1D1D22] border border-white/[0.1] flex items-center justify-center text-[10px] font-semibold text-zinc-200 shrink-0">
+                      {(authUser.displayName ?? authUser.email ?? 'U').slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                  <span className="text-xs font-medium text-zinc-100 truncate min-w-0">
+                    {authUser.displayName || 'Google Account'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <svg
+                    viewBox="0 0 24 24"
+                    className="h-4 w-4 shrink-0"
+                    aria-hidden="true"
+                  >
+                    <path
+                      fill="#EA4335"
+                      d="M12 5.04c1.68 0 3.19.58 4.38 1.71l3.28-3.28C17.68 1.62 15.08.6 12 .6 7.45.6 3.53 3.21 1.64 7.01l3.82 2.96C6.37 7.12 8.96 5.04 12 5.04z"
+                    />
+                    <path
+                      fill="#4285F4"
+                      d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-1.99 3.72-4.93 3.72-8.69z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.46 14.03a6.94 6.94 0 0 1 0-4.06L1.64 7.01a11.4 11.4 0 0 0 0 9.98l3.82-2.96z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 23.4c3.24 0 5.95-1.07 7.94-2.91l-3.7-2.87c-1.07.72-2.45 1.15-4.24 1.15-3.04 0-5.63-2.08-6.54-4.93l-3.82 2.96C3.53 20.79 7.45 23.4 12 23.4z"
+                    />
+                  </svg>
+                  <span className="text-xs font-medium text-zinc-200 truncate min-w-0">
+                    Sign in
+                  </span>
+                </>
+              )}
+            </button>
 
             <div className="flex items-center gap-1 shrink-0">
               <button
@@ -605,9 +651,20 @@ export default function App() {
               </button>
 
               <button
+                ref={settingsTriggerRef}
                 type="button"
-                onClick={() => setSettingsSubPage('HOME')}
-                className="p-1 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition cursor-pointer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setAccountPopoverOpen(false);
+                  setSettingsMenuOpen((prev) => !prev);
+                }}
+                aria-expanded={settingsMenuOpen}
+                aria-haspopup="menu"
+                className={`p-1 rounded-lg transition cursor-pointer ${
+                  settingsMenuOpen || settingsSubPage !== null
+                    ? 'text-[#F4F4F5] bg-white/[0.10] hover:bg-white/[0.14]'
+                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]'
+                }`}
                 aria-label="Settings"
                 title={t(lang, 'settings')}
               >
@@ -620,8 +677,12 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 md:pl-[228px] flex flex-col min-w-0">
-        {/* Mobile-Only Top Floating Bar */}
-        <header className="md:hidden fixed top-0 left-0 right-0 z-40 pointer-events-none px-4 pt-3">
+        {/* Mobile-Only Top Floating Bar (hidden while viewing mobile full-screen Settings) */}
+        <header
+          className={`${
+            settingsSubPage !== null ? 'hidden' : 'md:hidden'
+          } fixed top-0 left-0 right-0 z-40 pointer-events-none px-4 pt-3`}
+        >
           <div className="mx-auto w-full max-w-5xl pointer-events-auto rounded-3xl bg-[#141417]/80 backdrop-blur-md border border-white/[0.10] shadow-lg shadow-black/40 px-4 py-2.5 flex items-center justify-between gap-4">
             {/* Left: App icon + "Journal" + compact balance pill underneath (NO Equity label, NO pulsing dot) */}
             <div className="flex items-center gap-3 min-w-0">
@@ -654,7 +715,10 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={() => setSettingsSubPage('HOME')}
+                onClick={() => {
+                  setOpenedSettingsFromHome(true);
+                  setSettingsSubPage('HOME');
+                }}
                 className="p-2.5 rounded-full bg-[#1D1D22] text-zinc-300 hover:text-white transition-colors cursor-pointer"
                 aria-label="Open Settings"
                 title={t(lang, 'settings')}
@@ -665,82 +729,139 @@ export default function App() {
           </div>
         </header>
 
-        {/* Active Tab Viewport */}
-        <main className="flex-1 pt-24 md:pt-5 pb-28 md:pb-8">
+        {/* Active Tab or Embedded Settings Sub-Page Viewport */}
+        <main
+          className={`flex-1 ${
+            settingsSubPage !== null
+              ? 'pt-3 pb-10 md:pt-5 md:pb-8'
+              : 'pt-24 md:pt-5 pb-28 md:pb-8'
+          }`}
+        >
           <div className="w-full max-w-[1600px] mx-auto px-4 md:px-6">
-            {activeTab === 'RULES' && (
-              <RulesTab
+            {settingsSubPage !== null ? (
+              <SettingsView
                 data={data}
-                riskStatus={riskStatus}
+                initialSubPage={settingsSubPage}
                 privacyMode={privacyMode}
-                onUpdateData={updateData}
-                onOpenRiskLimitSettings={() => setSettingsSubPage('RISK_LIMIT')}
-                onLogTradeFromChecklist={handleLogTradeFromChecklist}
-              />
-            )}
-
-            {activeTab === 'FUTURE' && (
-              <MarketTab
-                marketType="FUTURE"
-                data={data}
-                riskStatus={riskStatus}
-                privacyMode={privacyMode}
-                selectedTradeId={selectedFutureTradeId}
-                onSelectTrade={setSelectedFutureTradeId}
-                onRequestAddTrade={handleRequestAddTrade}
-                onEditTrade={(trade) =>
-                  setTradeFormState({
-                    open: true,
-                    marketType: 'FUTURE',
-                    editingTrade: trade,
-                  })
-                }
-                onDeleteTrade={handleDeleteTrade}
+                nowMillis={nowMillis}
+                cloudSync={cloudSyncControls}
+                embedded
+                openedFromHome={openedSettingsFromHome}
+                onTogglePrivacy={togglePrivacy}
+                onBack={() => setSettingsSubPage(null)}
                 onUpdateData={updateData}
               />
-            )}
+            ) : (
+              <>
+                {activeTab === 'RULES' && (
+                  <RulesTab
+                    data={data}
+                    riskStatus={riskStatus}
+                    privacyMode={privacyMode}
+                    onUpdateData={updateData}
+                    onOpenRiskLimitSettings={() => {
+                      setOpenedSettingsFromHome(false);
+                      setSettingsSubPage('RISK_LIMIT');
+                    }}
+                    onLogTradeFromChecklist={handleLogTradeFromChecklist}
+                  />
+                )}
 
-            {activeTab === 'SPOT' && (
-              <MarketTab
-                marketType="SPOT"
-                data={data}
-                riskStatus={riskStatus}
-                privacyMode={privacyMode}
-                selectedTradeId={selectedSpotTradeId}
-                onSelectTrade={setSelectedSpotTradeId}
-                onRequestAddTrade={handleRequestAddTrade}
-                onEditTrade={(trade) =>
-                  setTradeFormState({
-                    open: true,
-                    marketType: 'SPOT',
-                    editingTrade: trade,
-                  })
-                }
-                onDeleteTrade={handleDeleteTrade}
-                onUpdateData={updateData}
-              />
-            )}
+                {activeTab === 'FUTURE' && (
+                  <MarketTab
+                    marketType="FUTURE"
+                    data={data}
+                    riskStatus={riskStatus}
+                    privacyMode={privacyMode}
+                    selectedTradeId={selectedFutureTradeId}
+                    onSelectTrade={setSelectedFutureTradeId}
+                    onRequestAddTrade={handleRequestAddTrade}
+                    onEditTrade={(trade) =>
+                      setTradeFormState({
+                        open: true,
+                        marketType: 'FUTURE',
+                        editingTrade: trade,
+                      })
+                    }
+                    onDeleteTrade={handleDeleteTrade}
+                    onUpdateData={updateData}
+                  />
+                )}
 
-            {activeTab === 'RECAP' && (
-              <RecapTab
-                data={data}
-                privacyMode={privacyMode}
-                onOpenAccountsModal={() => setAccountsModalOpen(true)}
-              />
+                {activeTab === 'SPOT' && (
+                  <MarketTab
+                    marketType="SPOT"
+                    data={data}
+                    riskStatus={riskStatus}
+                    privacyMode={privacyMode}
+                    selectedTradeId={selectedSpotTradeId}
+                    onSelectTrade={setSelectedSpotTradeId}
+                    onRequestAddTrade={handleRequestAddTrade}
+                    onEditTrade={(trade) =>
+                      setTradeFormState({
+                        open: true,
+                        marketType: 'SPOT',
+                        editingTrade: trade,
+                      })
+                    }
+                    onDeleteTrade={handleDeleteTrade}
+                    onUpdateData={updateData}
+                  />
+                )}
+
+                {activeTab === 'RECAP' && (
+                  <RecapTab
+                    data={data}
+                    privacyMode={privacyMode}
+                    onOpenAccountsModal={() => setAccountsModalOpen(true)}
+                  />
+                )}
+              </>
             )}
           </div>
         </main>
       </div>
 
+      {/* Desktop Floating Secondary Settings Menu + Cascading Preferences Flyout */}
+      <DesktopSettingsMenuPopover
+        open={settingsMenuOpen}
+        popoverRef={settingsPopoverRef}
+        data={data}
+        activeSubPage={settingsSubPage}
+        privacyMode={privacyMode}
+        isRiskEditLocked={isRiskEditLocked}
+        onSelectSubPage={(page) => {
+          setSettingsMenuOpen(false);
+          setAccountPopoverOpen(false);
+          setOpenedSettingsFromHome(false);
+          setSettingsSubPage(page);
+        }}
+        onUpdateSettings={updateSettings}
+        onSetPrivacyMode={setPrivacyModeValue}
+      />
+
+      {/* Desktop Floating Account & Cloud Sync Popover */}
+      <DesktopAccountPopover
+        open={accountPopoverOpen}
+        popoverRef={accountPopoverRef}
+        cloudSync={cloudSyncControls}
+        onRequestSignOut={() => {
+          setAccountPopoverOpen(false);
+          setSignOutConfirmOpen(true);
+        }}
+      />
+
       {/* Mobile Floating Translucent Dark Pill Dock (Rules, Future, center crisp white ⚡, Spot, Recap) */}
       <nav
-        className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-md"
+        className={`${
+          settingsSubPage !== null ? 'hidden' : 'md:hidden'
+        } fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-md`}
         aria-label="Mobile navigation"
       >
         <div className="flex items-center justify-between px-3 py-2 rounded-full bg-[#141417]/85 backdrop-blur-xl border border-white/[0.1] shadow-2xl">
           <button
             type="button"
-            onClick={() => setActiveTab('RULES')}
+            onClick={() => handleSelectMainTab('RULES')}
             className={`flex flex-col items-center justify-center min-w-[54px] py-1 rounded-2xl transition-colors cursor-pointer ${
               activeTab === 'RULES' ? 'text-[#F4F4F5]' : 'text-zinc-500'
             }`}
@@ -751,10 +872,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('FUTURE');
-              setSelectedFutureTradeId(null);
-            }}
+            onClick={() => handleSelectMainTab('FUTURE')}
             className={`flex flex-col items-center justify-center min-w-[54px] py-1 rounded-2xl transition-colors cursor-pointer ${
               activeTab === 'FUTURE' ? 'text-[#F4F4F5]' : 'text-zinc-500'
             }`}
@@ -781,10 +899,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => {
-              setActiveTab('SPOT');
-              setSelectedSpotTradeId(null);
-            }}
+            onClick={() => handleSelectMainTab('SPOT')}
             className={`flex flex-col items-center justify-center min-w-[54px] py-1 rounded-2xl transition-colors cursor-pointer ${
               activeTab === 'SPOT' ? 'text-[#F4F4F5]' : 'text-zinc-500'
             }`}
@@ -795,7 +910,7 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setActiveTab('RECAP')}
+            onClick={() => handleSelectMainTab('RECAP')}
             className={`flex flex-col items-center justify-center min-w-[54px] py-1 rounded-2xl transition-colors cursor-pointer ${
               activeTab === 'RECAP' ? 'text-[#F4F4F5]' : 'text-zinc-500'
             }`}
@@ -850,6 +965,41 @@ export default function App() {
           onBack={() => setScalpOpen(false)}
           onLogScalpTrade={handleLogScalpTrade}
         />
+      )}
+
+      {/* Desktop Account Sign Out Confirmation Modal */}
+      {signOutConfirmOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+          <div className="w-full max-w-sm rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-6 space-y-4 shadow-2xl">
+            <h3 className="text-base font-semibold text-[#F4F4F5]">Sign Out of Google?</h3>
+            <p className="text-xs text-zinc-400 leading-relaxed">
+              Your local trades will stay saved on this browser, and automatic cloud sync will pause until you sign back in.
+            </p>
+            <div className="flex gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setSignOutConfirmOpen(false)}
+                className="flex-1 py-2.5 rounded-2xl bg-[#22222A] text-xs font-medium text-zinc-300 hover:bg-[#2A2A34] transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setSignOutConfirmOpen(false);
+                  try {
+                    await handleSignOutGoogle();
+                  } catch (err) {
+                    setSyncError(err instanceof Error ? err.message : 'Sign-out failed.');
+                  }
+                }}
+                className="flex-1 py-2.5 rounded-2xl bg-rose-500 text-white text-xs font-semibold hover:bg-rose-600 transition-colors cursor-pointer"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <CloudBackupModal

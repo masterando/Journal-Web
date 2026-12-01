@@ -1,5 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Archive,
   ArrowLeft,
   ChevronRight,
   Clock,
@@ -11,10 +12,11 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileJson,
+  FileSpreadsheet,
   Globe,
   HardDrive,
   KeyRound,
-  Lock,
   LogOut,
   Percent,
   Plus,
@@ -24,6 +26,7 @@ import {
   Tag,
   Trash2,
   Upload,
+  Wallet,
   Zap,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -51,6 +54,7 @@ import {
   STORAGE_KEY,
   uid,
 } from '../utils/storage';
+import { exportFullZipBackup, importFullZipBackup } from '../utils/zipBackup';
 import { AccountsCapitalManager } from './AccountsCapitalManager';
 import { JournalLogo } from './JournalLogo';
 
@@ -74,6 +78,8 @@ interface SettingsViewProps {
   privacyMode: boolean;
   nowMillis: number;
   cloudSync: CloudSyncControls;
+  embedded?: boolean;
+  openedFromHome?: boolean;
   onTogglePrivacy: () => void;
   onBack: () => void;
   onUpdateData: (updater: (prev: JournalDataV9) => JournalDataV9) => void;
@@ -87,6 +93,8 @@ export function SettingsView({
   privacyMode,
   nowMillis,
   cloudSync,
+  embedded = false,
+  openedFromHome = true,
   onTogglePrivacy,
   onBack,
   onUpdateData,
@@ -95,6 +103,11 @@ export function SettingsView({
   const [subPage, setSubPage] = useState<SettingsSubPage>(initialSubPage);
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
+
+  useEffect(() => {
+    setSubPage(initialSubPage);
+    setStatusBanner(null);
+  }, [initialSubPage]);
 
   // Local-only Custom Gemini API Key state (never stored in JournalDataV9 or Firestore payloadJson)
   const [customKeyDraft, setCustomKeyDraft] = useState(() => getLocalCustomGeminiKey());
@@ -137,8 +150,10 @@ export function SettingsView({
 
   // Backup/Restore & Storage Reset state
   const [statusBanner, setStatusBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [zipBusy, setZipBusy] = useState<'export' | 'import' | null>(null);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetInput, setResetInput] = useState('');
+  const zipInputRef = useRef<HTMLInputElement>(null);
   const jsonInputRef = useRef<HTMLInputElement>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
 
@@ -199,6 +214,61 @@ export function SettingsView({
     });
     setStatusBanner({ type: 'ok', text: 'Default fee schedule saved.' });
     setTimeout(() => setStatusBanner(null), 2500);
+  };
+
+  const handleExportZip = async () => {
+    setZipBusy('export');
+    setStatusBanner(null);
+    try {
+      const result = await exportFullZipBackup(data);
+      const url = URL.createObjectURL(result.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = result.filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatusBanner({
+        type: 'ok',
+        text: `Exported Full ZIP backup (${result.tradeCount} trades, ${result.photoCount} chart ${
+          result.photoCount === 1 ? 'photo' : 'photos'
+        }).`,
+      });
+    } catch (err) {
+      setStatusBanner({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to create Full ZIP backup.',
+      });
+    } finally {
+      setZipBusy(null);
+    }
+  };
+
+  const handleImportZip = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setZipBusy('import');
+    setStatusBanner(null);
+    try {
+      const result = await importFullZipBackup(file);
+      onUpdateData(() => result.data);
+      setStatusBanner({
+        type: 'ok',
+        text: `Restored Full ZIP backup (${result.tradeCount} trades, ${result.photoCount} chart ${
+          result.photoCount === 1 ? 'photo' : 'photos'
+        }, ${result.data.accounts.length} accounts).`,
+      });
+    } catch (err) {
+      setStatusBanner({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Invalid ZIP backup archive. Ensure it contains a valid v9 backup.json.',
+      });
+    } finally {
+      setZipBusy(null);
+      e.target.value = '';
+    }
   };
 
   const handleExportJson = () => {
@@ -275,6 +345,15 @@ export function SettingsView({
     return (new Blob([raw]).size / 1024).toFixed(1);
   }, [data]);
 
+  const embeddedPhotoCount = useMemo(() => {
+    let count = 0;
+    for (const tr of data.trades) {
+      if (tr.screenshotPath && tr.screenshotPath.startsWith('data:image/')) count++;
+      if (tr.afterScreenshotPath && tr.afterScreenshotPath.startsWith('data:image/')) count++;
+    }
+    return count;
+  }, [data.trades]);
+
   const pageTitle = () => {
     switch (subPage) {
       case 'RISK_LIMIT':
@@ -284,8 +363,9 @@ export function SettingsView({
       case 'FEES':
         return t(lang, 'defaultFees');
       case 'ACCOUNTS':
-      case 'AI_COACH_CAPITAL':
-        return 'AI Coach & Capital';
+        return 'Accounts & Capital';
+      case 'AI_COACH':
+        return 'AI Coach';
       case 'TAGS_STRATEGIES':
         return t(lang, 'tagsAndStrategies');
       case 'BACKUP':
@@ -349,22 +429,49 @@ export function SettingsView({
     }
   };
 
+  const showBackToSettingsHome = subPage !== 'HOME' && openedFromHome;
+  const isBorderlessPage =
+    subPage === 'RISK_LIMIT' ||
+    subPage === 'SCALP' ||
+    subPage === 'FEES' ||
+    subPage === 'ACCOUNTS' ||
+    subPage === 'AI_COACH' ||
+    subPage === 'TAGS_STRATEGIES' ||
+    subPage === 'BACKUP' ||
+    subPage === 'STORAGE';
+
   return (
-    <div className="min-h-screen bg-[#09090B] text-[#F4F4F5] px-4 py-5 sm:py-8">
-      <div className="mx-auto max-w-2xl space-y-5">
-        {/* Top Navigation Row */}
-        <div className="flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => (subPage === 'HOME' ? onBack() : setSubPage('HOME'))}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#141417] border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            {subPage === 'HOME' ? t(lang, 'back') : t(lang, 'settings')}
-          </button>
-          <h1 className="text-base font-semibold text-[#F4F4F5]">{pageTitle()}</h1>
-          <div className="w-16" />
-        </div>
+    <div
+      className={
+        embedded
+          ? 'w-full text-[#F4F4F5] py-3 md:py-0'
+          : 'min-h-screen bg-[#09090B] text-[#F4F4F5] px-4 py-5 sm:py-8'
+      }
+    >
+      <div
+        className={`mx-auto space-y-5 ${
+          isBorderlessPage
+            ? 'max-w-6xl w-full px-4 sm:px-6 py-6 sm:py-8'
+            : embedded
+            ? 'max-w-4xl'
+            : 'max-w-2xl'
+        }`}
+      >
+        {/* Top Navigation Row (hidden on borderless desktop sub-pages which render their own top-left header & mobile-only back button) */}
+        {!isBorderlessPage && (
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => (showBackToSettingsHome ? setSubPage('HOME') : onBack())}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#1E1E25] border border-white/[0.12] text-xs font-medium text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {showBackToSettingsHome ? t(lang, 'settings') : t(lang, 'back')}
+            </button>
+            <h1 className="text-base font-semibold text-[#F4F4F5]">{pageTitle()}</h1>
+            <div className="w-16" />
+          </div>
+        )}
 
         {statusBanner && (
           <div
@@ -616,18 +723,36 @@ export function SettingsView({
 
                 <button
                   type="button"
-                  onClick={() => setSubPage('AI_COACH_CAPITAL')}
+                  onClick={() => setSubPage('ACCOUNTS')}
+                  className="w-full flex items-center justify-between px-5 py-4 hover:bg-white/[0.02] transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <Wallet className="h-4 w-4 text-zinc-400" />
+                    <div className="text-left">
+                      <div className="text-sm font-medium text-[#F4F4F5]">
+                        Accounts &amp; Capital
+                      </div>
+                      <div className="text-xs text-zinc-500">
+                        {data.accounts.length} accounts · Starting balance &amp; capital flows
+                      </div>
+                    </div>
+                  </div>
+                  <ChevronRight className="h-4 w-4 text-zinc-600" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSubPage('AI_COACH')}
                   className="w-full flex items-center justify-between px-5 py-4 hover:bg-white/[0.02] transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-3.5">
                     <Sparkles className="h-4 w-4 text-zinc-400" />
                     <div className="text-left">
                       <div className="text-sm font-medium text-[#F4F4F5]">
-                        AI Coach &amp; Capital
+                        AI Coach
                       </div>
                       <div className="text-xs text-zinc-500">
-                        Style: {data.settings.aiCoachStyle || 'BALANCED'} · {data.accounts.length}{' '}
-                        accounts
+                        Style: {data.settings.aiCoachStyle || 'BALANCED'}
                       </div>
                     </div>
                   </div>
@@ -811,136 +936,166 @@ export function SettingsView({
 
         {/* ==================== RISK LIMIT SUBPAGE ==================== */}
         {subPage === 'RISK_LIMIT' && (
-          <div className="space-y-4">
-            {isRiskEditLocked && (
-              <div className="bento-card p-4 border-amber-500/30 bg-amber-500/[0.06] flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <Lock className="h-4 w-4 text-amber-400 shrink-0" />
-                  <div>
-                    <div className="text-sm font-semibold text-amber-300">24-Hour Discipline Lock Active</div>
-                    <div className="text-xs text-zinc-400">
-                      Risk limits cannot be loosened until the cooldown expires.
-                    </div>
-                  </div>
-                </div>
-                <div className="font-num text-base font-bold text-amber-400 shrink-0">
-                  {formatCountdown(lockRemainingMs)}
-                </div>
-              </div>
-            )}
+          <div>
+            {/* Mobile-only Back button */}
+            <div className="md:hidden mb-4">
+              <button
+                type="button"
+                onClick={() => (showBackToSettingsHome ? setSubPage('HOME') : onBack())}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#1E1E25] border border-white/[0.12] text-xs font-medium text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {showBackToSettingsHome ? t(lang, 'settings') : t(lang, 'back')}
+              </button>
+            </div>
 
-            <div className="bento-card p-5 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Default Risk Per Trade (%)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    disabled={isRiskEditLocked}
-                    value={riskDraft.defaultRiskPercent}
-                    onChange={(e) => setRiskDraft((d) => ({ ...d, defaultRiskPercent: e.target.value }))}
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm disabled:opacity-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Max Active Futures</label>
-                  <input
-                    type="number"
-                    step="1"
-                    disabled={isRiskEditLocked}
-                    value={riskDraft.maxActiveFutures}
-                    onChange={(e) => setRiskDraft((d) => ({ ...d, maxActiveFutures: e.target.value }))}
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm disabled:opacity-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Daily Loss Limit (%)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    disabled={isRiskEditLocked}
-                    value={riskDraft.dailyLossLimitPct}
-                    onChange={(e) => setRiskDraft((d) => ({ ...d, dailyLossLimitPct: e.target.value }))}
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm disabled:opacity-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Daily Profit Cap (%)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    disabled={isRiskEditLocked}
-                    value={riskDraft.dailyProfitLimitPct}
-                    onChange={(e) => setRiskDraft((d) => ({ ...d, dailyProfitLimitPct: e.target.value }))}
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm disabled:opacity-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Weekly Loss Limit (%)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    disabled={isRiskEditLocked}
-                    value={riskDraft.weeklyLossLimitPct}
-                    onChange={(e) => setRiskDraft((d) => ({ ...d, weeklyLossLimitPct: e.target.value }))}
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm disabled:opacity-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Weekly Profit Cap (%)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    disabled={isRiskEditLocked}
-                    value={riskDraft.weeklyProfitLimitPct}
-                    onChange={(e) => setRiskDraft((d) => ({ ...d, weeklyProfitLimitPct: e.target.value }))}
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm disabled:opacity-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Max Trades Per Day</label>
-                  <input
-                    type="number"
-                    step="1"
-                    disabled={isRiskEditLocked}
-                    value={riskDraft.maxTradesPerDay}
-                    onChange={(e) => setRiskDraft((d) => ({ ...d, maxTradesPerDay: e.target.value }))}
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm disabled:opacity-50"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Consecutive Losses for Cool-Down</label>
-                  <input
-                    type="number"
-                    step="1"
-                    disabled={isRiskEditLocked}
-                    value={riskDraft.consecutiveLossesForCooldown}
-                    onChange={(e) =>
-                      setRiskDraft((d) => ({ ...d, consecutiveLossesForCooldown: e.target.value }))
-                    }
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm disabled:opacity-50"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-xs text-zinc-400 mb-1.5">Cool-Down Duration (Hours)</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    disabled={isRiskEditLocked}
-                    value={riskDraft.cooldownHoursAfterLosses}
-                    onChange={(e) =>
-                      setRiskDraft((d) => ({ ...d, cooldownHoursAfterLosses: e.target.value }))
-                    }
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm disabled:opacity-50"
-                  />
-                </div>
+            {/* Top-Left Large Title */}
+            <div className="pb-6 border-b border-white/[0.08]">
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#F4F4F5] text-left">
+                {t(lang, 'riskLimit')}
+              </h1>
+            </div>
+
+            {/* Scaled-Up Borderless 2-Row Risk Limit Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-x-7 gap-y-10 mt-9">
+              <div>
+                <label className="text-sm font-medium text-zinc-300 leading-snug mb-3 min-h-[2.5rem] flex items-end">
+                  Default Risk Per Trade (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  disabled={isRiskEditLocked}
+                  value={riskDraft.defaultRiskPercent}
+                  onChange={(e) => setRiskDraft((d) => ({ ...d, defaultRiskPercent: e.target.value }))}
+                  className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
+                />
               </div>
 
+              <div>
+                <label className="text-sm font-medium text-zinc-300 leading-snug mb-3 min-h-[2.5rem] flex items-end">
+                  Max Active Futures
+                </label>
+                <input
+                  type="number"
+                  step="1"
+                  disabled={isRiskEditLocked}
+                  value={riskDraft.maxActiveFutures}
+                  onChange={(e) => setRiskDraft((d) => ({ ...d, maxActiveFutures: e.target.value }))}
+                  className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-zinc-300 leading-snug mb-3 min-h-[2.5rem] flex items-end">
+                  Daily Loss Limit (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  disabled={isRiskEditLocked}
+                  value={riskDraft.dailyLossLimitPct}
+                  onChange={(e) => setRiskDraft((d) => ({ ...d, dailyLossLimitPct: e.target.value }))}
+                  className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-zinc-300 leading-snug mb-3 min-h-[2.5rem] flex items-end">
+                  Daily Profit Cap (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  disabled={isRiskEditLocked}
+                  value={riskDraft.dailyProfitLimitPct}
+                  onChange={(e) => setRiskDraft((d) => ({ ...d, dailyProfitLimitPct: e.target.value }))}
+                  className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-zinc-300 leading-snug mb-3 min-h-[2.5rem] flex items-end">
+                  Weekly Loss Limit (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  disabled={isRiskEditLocked}
+                  value={riskDraft.weeklyLossLimitPct}
+                  onChange={(e) => setRiskDraft((d) => ({ ...d, weeklyLossLimitPct: e.target.value }))}
+                  className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-zinc-300 leading-snug mb-3 min-h-[2.5rem] flex items-end">
+                  Weekly Profit Cap (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  disabled={isRiskEditLocked}
+                  value={riskDraft.weeklyProfitLimitPct}
+                  onChange={(e) => setRiskDraft((d) => ({ ...d, weeklyProfitLimitPct: e.target.value }))}
+                  className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-zinc-300 leading-snug mb-3 min-h-[2.5rem] flex items-end">
+                  Max Trades Per Day
+                </label>
+                <input
+                  type="number"
+                  step="1"
+                  disabled={isRiskEditLocked}
+                  value={riskDraft.maxTradesPerDay}
+                  onChange={(e) => setRiskDraft((d) => ({ ...d, maxTradesPerDay: e.target.value }))}
+                  className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-zinc-300 leading-snug mb-3 min-h-[2.5rem] flex items-end">
+                  Consecutive Losses for Cool-Down
+                </label>
+                <input
+                  type="number"
+                  step="1"
+                  disabled={isRiskEditLocked}
+                  value={riskDraft.consecutiveLossesForCooldown}
+                  onChange={(e) =>
+                    setRiskDraft((d) => ({ ...d, consecutiveLossesForCooldown: e.target.value }))
+                  }
+                  className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label className="text-sm font-medium text-zinc-300 leading-snug mb-3 min-h-[2.5rem] flex items-end">
+                  Cool-Down Duration (Hours)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  disabled={isRiskEditLocked}
+                  value={riskDraft.cooldownHoursAfterLosses}
+                  onChange={(e) =>
+                    setRiskDraft((d) => ({ ...d, cooldownHoursAfterLosses: e.target.value }))
+                  }
+                  className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
+                />
+              </div>
+            </div>
+
+            {/* Larger Save Button at Bottom-Right */}
+            <div className="flex justify-end mt-12 pt-6 border-t border-white/[0.08]">
               <button
                 type="button"
                 disabled={isRiskEditLocked}
                 onClick={() => setConfirmRiskSave(true)}
-                className="w-full py-3 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white disabled:opacity-40 cursor-pointer"
+                className="px-8 py-3.5 min-w-[210px] rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors disabled:opacity-40 cursor-pointer"
               >
                 {isRiskEditLocked
                   ? `Locked for ${formatCountdown(lockRemainingMs)}`
@@ -981,377 +1136,585 @@ export function SettingsView({
 
         {/* ==================== SCALP SETTINGS ==================== */}
         {subPage === 'SCALP' && (
-          <div className="space-y-4">
-            <div className="bento-card p-5 flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-[#F4F4F5]">Navigation Shortcut</div>
-                <div className="text-xs text-zinc-400 mt-0.5">
-                  Show ⚡ ScalpTrade button in sidebar &amp; bottom dock
-                </div>
-              </div>
+          <div>
+            {/* Mobile-only Back button */}
+            <div className="md:hidden mb-4">
               <button
                 type="button"
-                role="switch"
-                aria-checked={data.settings.showScalpShortcut !== false}
-                aria-label="Show ScalpTrade Shortcut in Navigation"
-                onClick={() =>
-                  updateSettings({
-                    showScalpShortcut: !(data.settings.showScalpShortcut !== false),
-                  })
-                }
-                className={`shrink-0 w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
-                  data.settings.showScalpShortcut !== false ? 'bg-[#F4F4F5]' : 'bg-[#27272E]'
-                }`}
+                onClick={() => (showBackToSettingsHome ? setSubPage('HOME') : onBack())}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#1E1E25] border border-white/[0.12] text-xs font-medium text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors cursor-pointer"
               >
-                <span
-                  className={`block h-5 w-5 rounded-full transition-transform ${
-                    data.settings.showScalpShortcut !== false
-                      ? 'translate-x-5 bg-[#09090B]'
-                      : 'translate-x-0 bg-zinc-400'
-                  }`}
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {showBackToSettingsHome ? t(lang, 'settings') : t(lang, 'back')}
+              </button>
+            </div>
+
+            {/* Top-Left Large Title */}
+            <div className="pb-6 border-b border-white/[0.08]">
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#F4F4F5] text-left">
+                {t(lang, 'scalpSettings')}
+              </h1>
+            </div>
+
+            {/* Top Horizontal Row: Compact Numeric Inputs + Navigation Shortcut Toggle */}
+            <div className="mt-8 flex flex-wrap items-end gap-8">
+              <div>
+                <label className="block text-sm font-medium text-zinc-300 mb-2.5">
+                  Scalp Risk Per Trade (%)
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={scalpRPT}
+                  onChange={(e) => setScalpRPT(e.target.value)}
+                  className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors"
                 />
-              </button>
-            </div>
-
-            <div className="bento-card p-5 space-y-4">
-              <div className="grid grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Scalp Risk % (RPT)</label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={scalpRPT}
-                    onChange={(e) => setScalpRPT(e.target.value)}
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Scalp Leverage (x)</label>
-                  <input
-                    type="number"
-                    step="1"
-                    value={scalpLev}
-                    onChange={(e) => setScalpLev(e.target.value)}
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
-                  />
-                </div>
               </div>
-              <button
-                type="button"
-                onClick={handleSaveScalpBasics}
-                className="w-full py-2.5 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white cursor-pointer"
-              >
-                Save Scalp Defaults
-              </button>
+
+              <div>
+                <label className="block text-sm font-medium text-zinc-300 mb-2.5">
+                  Scalp Leverage (x)
+                </label>
+                <input
+                  type="number"
+                  step="1"
+                  value={scalpLev}
+                  onChange={(e) => setScalpLev(e.target.value)}
+                  className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors"
+                />
+              </div>
+
+              <div className="flex items-center gap-5 h-13 px-5 rounded-2xl bg-[#16161B] border border-white/[0.12]">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[#F4F4F5] leading-tight">
+                    Navigation Shortcut
+                  </div>
+                  <div className="text-xs text-zinc-500 mt-0.5">
+                    Show ScalpTrade in sidebar &amp; dock
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={data.settings.showScalpShortcut !== false}
+                  aria-label="Show ScalpTrade Shortcut in Navigation"
+                  onClick={() =>
+                    updateSettings({
+                      showScalpShortcut: !(data.settings.showScalpShortcut !== false),
+                    })
+                  }
+                  className={`shrink-0 w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
+                    data.settings.showScalpShortcut !== false ? 'bg-[#F4F4F5]' : 'bg-[#27272E]'
+                  }`}
+                >
+                  <span
+                    className={`block h-5 w-5 rounded-full transition-transform ${
+                      data.settings.showScalpShortcut !== false
+                        ? 'translate-x-5 bg-[#09090B]'
+                        : 'translate-x-0 bg-zinc-400'
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
 
-            <div className="bento-card p-5 space-y-4">
-              <h3 className="text-sm font-semibold text-[#F4F4F5]">Custom Pre-Scalp Checklist</h3>
-              <div className="flex gap-2">
+            {/* Pre-Scalp Checklist */}
+            <div className="mt-8 pt-8 border-t border-white/[0.08]">
+              <div className="flex items-baseline justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-semibold text-[#F4F4F5]">Pre-Scalp Checklist</h2>
+                  <p className="text-xs text-zinc-500 mt-1">
+                    Quick execution checks shown before opening a scalp position.
+                  </p>
+                </div>
+                <span className="font-num text-xs text-zinc-500">
+                  {data.settings.scalpChecklistItems.length} items
+                </span>
+              </div>
+
+              <div className="flex items-center gap-3 mt-5 max-w-xl">
                 <input
                   type="text"
                   value={newScalpItem}
                   onChange={(e) => setNewScalpItem(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleAddScalpChecklist()}
-                  placeholder="e.g. Volume Spike"
-                  className="obsidian-input flex-1 px-3.5 py-2 text-sm"
+                  placeholder="Add checklist item (e.g. Volume Spike)..."
+                  className="flex-1 h-12 px-4 rounded-2xl bg-[#16161B] border border-white/[0.12] text-sm font-medium text-[#F4F4F5] placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
                 />
                 <button
                   type="button"
                   onClick={handleAddScalpChecklist}
-                  className="inline-flex items-center gap-1 px-4 py-2 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 h-12 px-5 rounded-2xl bg-[#1E1E25] border border-white/[0.12] text-sm font-semibold text-[#F4F4F5] hover:bg-[#272730] transition-colors cursor-pointer shrink-0"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Add
+                  <Plus className="h-4 w-4" />
+                  Add
                 </button>
               </div>
 
-              <div className="divide-y divide-white/[0.06]">
-                {data.settings.scalpChecklistItems.map((item, idx) => (
-                  <div key={`${item}_${idx}`} className="flex items-center justify-between py-2.5">
-                    <span className="text-sm text-[#F4F4F5]">{item}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveScalpChecklist(idx)}
-                      className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 cursor-pointer"
+              {data.settings.scalpChecklistItems.length === 0 ? (
+                <p className="text-sm text-zinc-500 mt-5">No pre-scalp checklist items added yet.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-5 max-w-3xl">
+                  {data.settings.scalpChecklistItems.map((item, idx) => (
+                    <div
+                      key={`${item}_${idx}`}
+                      className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.09]"
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+                      <span className="text-sm font-medium text-[#F4F4F5] truncate">{item}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveScalpChecklist(idx)}
+                        className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
+                        aria-label={`Remove ${item}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Bottom-Right Save Button */}
+            <div className="flex justify-end mt-10 pt-6 border-t border-white/[0.08]">
+              <button
+                type="button"
+                onClick={handleSaveScalpBasics}
+                className="px-8 py-3.5 min-w-[200px] rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors cursor-pointer"
+              >
+                Save Scalp Settings
+              </button>
             </div>
           </div>
         )}
 
         {/* ==================== DEFAULT FEES ==================== */}
         {subPage === 'FEES' && (
-          <div className="bento-card p-5 space-y-4">
-            <div className="grid grid-cols-2 gap-3.5">
+          <div>
+            {/* Mobile-only Back button */}
+            <div className="md:hidden mb-4">
+              <button
+                type="button"
+                onClick={() => (showBackToSettingsHome ? setSubPage('HOME') : onBack())}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#1E1E25] border border-white/[0.12] text-xs font-medium text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {showBackToSettingsHome ? t(lang, 'settings') : t(lang, 'back')}
+              </button>
+            </div>
+
+            {/* Top-Left Large Title */}
+            <div className="pb-6 border-b border-white/[0.08]">
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#F4F4F5] text-left">
+                {t(lang, 'defaultFees')}
+              </h1>
+            </div>
+
+            {/* Horizontal Row: Compact Maker/Taker Inputs + Auto-Fill Switch */}
+            <div className="mt-8 flex flex-wrap items-end gap-8">
               <div>
-                <label className="block text-xs text-zinc-400 mb-1.5">Default Maker Fee (%)</label>
+                <label className="block text-sm font-medium text-zinc-300 mb-2.5">
+                  Default Maker Fee (%)
+                </label>
                 <input
                   type="number"
                   step="0.005"
                   value={makerFee}
                   onChange={(e) => setMakerFee(e.target.value)}
-                  className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                  className="w-full max-w-[180px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors"
                 />
               </div>
+
               <div>
-                <label className="block text-xs text-zinc-400 mb-1.5">Default Taker Fee (%)</label>
+                <label className="block text-sm font-medium text-zinc-300 mb-2.5">
+                  Default Taker Fee (%)
+                </label>
                 <input
                   type="number"
                   step="0.005"
                   value={takerFee}
                   onChange={(e) => setTakerFee(e.target.value)}
-                  className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                  className="w-full max-w-[180px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors"
                 />
+              </div>
+
+              <div className="flex items-center gap-5 h-13 px-5 rounded-2xl bg-[#16161B] border border-white/[0.12]">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[#F4F4F5] leading-tight">
+                    Auto-Fill Fee on Close
+                  </div>
+                  <div className="text-xs text-zinc-500 mt-0.5">
+                    Pre-calculate fees during Quick Close &amp; Partial TP
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={data.settings.autoFillFeeOnClose}
+                  aria-label="Auto-Fill Fee on Close"
+                  onClick={() => updateSettings({ autoFillFeeOnClose: !data.settings.autoFillFeeOnClose })}
+                  className={`shrink-0 w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
+                    data.settings.autoFillFeeOnClose ? 'bg-[#F4F4F5]' : 'bg-[#27272E]'
+                  }`}
+                >
+                  <span
+                    className={`block h-5 w-5 rounded-full transition-transform ${
+                      data.settings.autoFillFeeOnClose
+                        ? 'translate-x-5 bg-[#09090B]'
+                        : 'translate-x-0 bg-zinc-400'
+                    }`}
+                  />
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center justify-between py-2 border-t border-white/[0.06]">
-              <div>
-                <div className="text-sm font-medium text-[#F4F4F5]">Auto-Fill Fee on Close</div>
-                <div className="text-xs text-zinc-500">
-                  Pre-calculate exchange fees during Quick Close and Partial TP
-                </div>
-              </div>
+            <p className="text-xs text-zinc-500 mt-6 max-w-2xl leading-relaxed">
+              Fee rates are applied per side when closing positions or logging partial take-profits. You can always override the exact fee on any individual trade.
+            </p>
+
+            {/* Bottom-Right Save Button */}
+            <div className="flex justify-end mt-12 pt-6 border-t border-white/[0.08]">
               <button
                 type="button"
-                role="switch"
-                aria-checked={data.settings.autoFillFeeOnClose}
-                onClick={() => updateSettings({ autoFillFeeOnClose: !data.settings.autoFillFeeOnClose })}
-                className={`w-11 h-6 rounded-full transition-colors p-0.5 cursor-pointer ${
-                  data.settings.autoFillFeeOnClose ? 'bg-[#F4F4F5]' : 'bg-[#27272E]'
-                }`}
+                onClick={handleSaveFees}
+                className="px-8 py-3.5 min-w-[200px] rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors cursor-pointer"
               >
-                <span
-                  className={`block h-5 w-5 rounded-full transition-transform ${
-                    data.settings.autoFillFeeOnClose
-                      ? 'translate-x-5 bg-[#09090B]'
-                      : 'translate-x-0 bg-zinc-400'
-                  }`}
-                />
+                Save Fee Schedule
               </button>
             </div>
-
-            <button
-              type="button"
-              onClick={handleSaveFees}
-              className="w-full py-2.5 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white cursor-pointer"
-            >
-              Save Fee Settings
-            </button>
           </div>
         )}
 
-        {/* ==================== AI COACH & CAPITAL (FULLSCREEN) ==================== */}
-        {(subPage === 'ACCOUNTS' || subPage === 'AI_COACH_CAPITAL') && (
-          <div className="space-y-5">
-            {/* AI Coach Style & Local Custom Gemini API Key Override */}
-            <div className="bento-card p-5 space-y-5">
-              <div className="flex items-center gap-2.5">
-                <Sparkles className="h-4 w-4 text-[#F4F4F5]" />
-                <h3 className="text-sm font-semibold text-[#F4F4F5]">Gemini 4 Hydrogen AI Coach</h3>
-              </div>
+        {/* ==================== ACCOUNTS & CAPITAL SUBPAGE ==================== */}
+        {subPage === 'ACCOUNTS' && (
+          <div>
+            {/* Mobile-only Back button */}
+            <div className="md:hidden mb-4">
+              <button
+                type="button"
+                onClick={() => (showBackToSettingsHome ? setSubPage('HOME') : onBack())}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#1E1E25] border border-white/[0.12] text-xs font-medium text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {showBackToSettingsHome ? t(lang, 'settings') : t(lang, 'back')}
+              </button>
+            </div>
 
-              <div>
-                <label className="block text-xs text-zinc-400 mb-2">Coaching Style</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['STRICT', 'BALANCED', 'CONCISE'] as AiCoachStyle[]).map((style) => {
-                    const active = (data.settings.aiCoachStyle || 'BALANCED').toUpperCase() === style;
-                    return (
-                      <button
-                        key={style}
-                        type="button"
-                        onClick={() => updateSettings({ aiCoachStyle: style })}
-                        className={`py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#F4F4F5] text-[#09090B]'
-                            : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+            {/* Top-Left Large Title */}
+            <div className="pb-6 border-b border-white/[0.08]">
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#F4F4F5] text-left">
+                Accounts &amp; Capital
+              </h1>
+            </div>
+
+            <div className="mt-8">
+              <AccountsCapitalManager
+                data={data}
+                privacyMode={privacyMode}
+                mode="fullscreen"
+                onUpdateData={onUpdateData}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* ==================== AI COACH SUBPAGE ==================== */}
+        {subPage === 'AI_COACH' && (
+          <div>
+            {/* Mobile-only Back button */}
+            <div className="md:hidden mb-4">
+              <button
+                type="button"
+                onClick={() => (showBackToSettingsHome ? setSubPage('HOME') : onBack())}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#1E1E25] border border-white/[0.12] text-xs font-medium text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {showBackToSettingsHome ? t(lang, 'settings') : t(lang, 'back')}
+              </button>
+            </div>
+
+            {/* Top-Left Large Title */}
+            <div className="pb-6 border-b border-white/[0.08]">
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#F4F4F5] text-left">
+                AI Coach
+              </h1>
+            </div>
+
+            {/* Top Section: AI Coach Style */}
+            <div className="mt-8">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-zinc-300" />
+                <h2 className="text-base font-semibold text-[#F4F4F5]">AI Coach Style</h2>
+              </div>
+              <p className="text-xs text-zinc-500 mt-1">
+                Choose the coaching tone used for individual trade reviews and portfolio recaps.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-5 max-w-4xl">
+                {(
+                  [
+                    {
+                      id: 'STRICT' as AiCoachStyle,
+                      label: 'Strict',
+                      desc: 'Direct risk-desk critique with zero sugar-coating.',
+                    },
+                    {
+                      id: 'BALANCED' as AiCoachStyle,
+                      label: 'Balanced',
+                      desc: 'Objective review of repeatable strengths and leaks.',
+                    },
+                    {
+                      id: 'ENCOURAGING' as AiCoachStyle,
+                      label: 'Encouraging',
+                      desc: 'Supportive coaching focused on building discipline.',
+                    },
+                  ] as const
+                ).map((option) => {
+                  const active = (data.settings.aiCoachStyle || 'BALANCED').toUpperCase() === option.id;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      onClick={() => updateSettings({ aiCoachStyle: option.id })}
+                      className={`text-left px-5 py-4 rounded-2xl border transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-[#F4F4F5] border-[#F4F4F5] text-[#09090B]'
+                          : 'bg-[#16161B] border-white/[0.12] text-[#F4F4F5] hover:border-white/[0.24]'
+                      }`}
+                    >
+                      <div className="text-sm font-semibold tracking-tight">{option.label}</div>
+                      <div
+                        className={`text-xs mt-1 leading-snug ${
+                          active ? 'text-zinc-700' : 'text-zinc-400'
                         }`}
                       >
-                        {style}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="pt-4 border-t border-white/[0.06] space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs text-zinc-400 flex items-center gap-1.5">
-                    <KeyRound className="h-3.5 w-3.5" />
-                    Custom Gemini API Key (Optional · Local Only)
-                  </label>
-                  {hasSavedCustomKey && (
-                    <span className="font-num text-[10px] text-emerald-400">Override Active</span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <div className="relative flex-1">
-                    <input
-                      type={showCustomKey ? 'text' : 'password'}
-                      value={customKeyDraft}
-                      onChange={(e) => setCustomKeyDraft(e.target.value)}
-                      placeholder="Leave blank to use built-in server key"
-                      autoComplete="off"
-                      className="obsidian-input font-num w-full pl-3.5 pr-10 py-2.5 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowCustomKey((v) => !v)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-zinc-500 hover:text-zinc-200 cursor-pointer"
-                      aria-label={showCustomKey ? 'Hide key' : 'Show key'}
-                    >
-                      {showCustomKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        {option.desc}
+                      </div>
                     </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleSaveCustomGeminiKey}
-                    className="px-4 py-2.5 rounded-xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white cursor-pointer shrink-0"
-                  >
-                    Save
-                  </button>
-                  {hasSavedCustomKey && (
-                    <button
-                      type="button"
-                      onClick={handleClearCustomGeminiKey}
-                      className="px-3 py-2.5 rounded-xl bg-[#1D1D22] text-zinc-400 hover:text-rose-400 text-xs font-medium cursor-pointer shrink-0"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-
-                <p className="text-[11px] text-zinc-500 leading-relaxed">
-                  Stored strictly in this browser&apos;s isolated local storage and excluded from Firestore cloud sync and JSON backups.
-                </p>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Accounts & Capital */}
-            <AccountsCapitalManager
-              data={data}
-              privacyMode={privacyMode}
-              mode="fullscreen"
-              onUpdateData={onUpdateData}
-            />
+            {/* Custom Gemini API Key (Local Only) */}
+            <div className="mt-8 pt-8 border-t border-white/[0.08]">
+              <div className="flex items-center gap-3">
+                <label className="text-base font-semibold text-[#F4F4F5] flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-zinc-300" />
+                  Custom Gemini API Key (Local Only)
+                </label>
+                {hasSavedCustomKey && (
+                  <span className="font-num text-xs font-medium text-emerald-400">
+                    Override Active
+                  </span>
+                )}
+              </div>
+
+              <div className="relative max-w-xl mt-4">
+                <input
+                  type={showCustomKey ? 'text' : 'password'}
+                  value={customKeyDraft}
+                  onChange={(e) => setCustomKeyDraft(e.target.value)}
+                  placeholder="Leave blank to use built-in server key"
+                  autoComplete="off"
+                  className="w-full h-12 pl-4 pr-11 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-sm font-semibold text-[#F4F4F5] placeholder:text-zinc-500 placeholder:font-normal focus:outline-none focus:border-white/40 transition-colors"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowCustomKey((v) => !v)}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1 text-zinc-500 hover:text-zinc-200 cursor-pointer"
+                  aria-label={showCustomKey ? 'Hide key' : 'Show key'}
+                >
+                  {showCustomKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+
+              <p className="text-xs text-zinc-500 mt-3 max-w-xl leading-relaxed">
+                Stored strictly in this browser&apos;s isolated local storage and excluded from Firestore cloud sync and JSON backups.
+              </p>
+            </div>
+
+            {/* Bottom-Right Clear + Save Key Buttons */}
+            <div className="flex justify-end items-center gap-3 mt-10 pt-6 border-t border-white/[0.08]">
+              {(hasSavedCustomKey || customKeyDraft.trim().length > 0) && (
+                <button
+                  type="button"
+                  onClick={handleClearCustomGeminiKey}
+                  className="px-6 py-3.5 rounded-2xl bg-[#16161B] border border-white/[0.12] text-sm font-semibold text-zinc-300 hover:text-rose-400 hover:border-rose-500/30 transition-colors cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleSaveCustomGeminiKey}
+                className="px-8 py-3.5 min-w-[200px] rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors cursor-pointer"
+              >
+                Save Key
+              </button>
+            </div>
           </div>
         )}
 
         {/* ==================== TAGS & STRATEGIES ==================== */}
         {subPage === 'TAGS_STRATEGIES' && (
-          <div className="space-y-4">
-            <div className="bento-card p-5 space-y-3.5">
-              <h3 className="text-sm font-semibold text-[#F4F4F5]">Strategies</h3>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={newStrategy}
-                  onChange={(e) => setNewStrategy(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && newStrategy.trim()) {
+          <div>
+            {/* Mobile-only Back button */}
+            <div className="md:hidden mb-4">
+              <button
+                type="button"
+                onClick={() => (showBackToSettingsHome ? setSubPage('HOME') : onBack())}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#1E1E25] border border-white/[0.12] text-xs font-medium text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {showBackToSettingsHome ? t(lang, 'settings') : t(lang, 'back')}
+              </button>
+            </div>
+
+            {/* Top-Left Large Title */}
+            <div className="pb-6 border-b border-white/[0.08]">
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#F4F4F5] text-left">
+                {t(lang, 'tagsAndStrategies')}
+              </h1>
+            </div>
+
+            {/* Borderless 2-Column Layout: Strategies (Left) & Trade Tags (Right) */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 mt-8">
+              {/* Left Column: Strategies */}
+              <div>
+                <div className="flex items-baseline justify-between gap-2 mb-4">
+                  <h2 className="text-base font-semibold text-[#F4F4F5]">Strategies</h2>
+                  <span className="font-num text-xs text-zinc-500">{data.strategies.length}</span>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <input
+                    type="text"
+                    value={newStrategy}
+                    onChange={(e) => setNewStrategy(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && newStrategy.trim()) {
+                        onUpdateData((prev) => ({
+                          ...prev,
+                          strategies: [...prev.strategies, { id: uid('str'), name: newStrategy.trim() }],
+                        }));
+                        setNewStrategy('');
+                      }
+                    }}
+                    placeholder="Add strategy..."
+                    className="flex-1 h-12 px-4 rounded-2xl bg-[#16161B] border border-white/[0.12] text-sm font-medium text-[#F4F4F5] placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newStrategy.trim()) return;
                       onUpdateData((prev) => ({
                         ...prev,
                         strategies: [...prev.strategies, { id: uid('str'), name: newStrategy.trim() }],
                       }));
                       setNewStrategy('');
-                    }
-                  }}
-                  placeholder="Add strategy..."
-                  className="obsidian-input flex-1 px-3.5 py-2 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!newStrategy.trim()) return;
-                    onUpdateData((prev) => ({
-                      ...prev,
-                      strategies: [...prev.strategies, { id: uid('str'), name: newStrategy.trim() }],
-                    }));
-                    setNewStrategy('');
-                  }}
-                  className="px-4 py-2 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold cursor-pointer"
-                >
-                  Add
-                </button>
+                    }}
+                    className="inline-flex items-center gap-1.5 h-12 px-5 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors cursor-pointer shrink-0"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add
+                  </button>
+                </div>
+
+                {data.strategies.length === 0 ? (
+                  <p className="text-sm text-zinc-500 mt-5">No strategies configured yet.</p>
+                ) : (
+                  <div className="divide-y divide-white/[0.08] border-t border-white/[0.08] mt-6">
+                    {data.strategies.map((s) => (
+                      <div key={s.id} className="flex items-center justify-between gap-3 py-3.5">
+                        <span className="text-sm font-medium text-[#F4F4F5]">{s.name}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateData((prev) => ({
+                              ...prev,
+                              strategies: prev.strategies.filter((item) => item.id !== s.id),
+                            }))
+                          }
+                          className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                          aria-label={`Delete strategy ${s.name}`}
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-              <div className="divide-y divide-white/[0.06]">
-                {data.strategies.map((s) => (
-                  <div key={s.id} className="flex items-center justify-between py-2.5">
-                    <span className="text-sm text-[#F4F4F5]">{s.name}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
+
+              {/* Right Column: Trade Tags */}
+              <div className="lg:border-l lg:border-white/[0.08] lg:pl-10">
+                <div className="flex items-baseline justify-between gap-2 mb-4">
+                  <h2 className="text-base font-semibold text-[#F4F4F5]">Trade Tags</h2>
+                  <span className="font-num text-xs text-zinc-500">{data.tradeTags.length}</span>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <input
+                    type="text"
+                    value={newTag}
+                    onChange={(e) => setNewTag(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && newTag.trim()) {
                         onUpdateData((prev) => ({
                           ...prev,
-                          strategies: prev.strategies.filter((item) => item.id !== s.id),
-                        }))
+                          tradeTags: [...prev.tradeTags, { id: uid('tag'), name: newTag.trim() }],
+                        }));
+                        setNewTag('');
                       }
-                      className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="bento-card p-5 space-y-3.5">
-              <h3 className="text-sm font-semibold text-[#F4F4F5]">Custom Trade Tags</h3>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={newTag}
-                  onChange={(e) => setNewTag(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && newTag.trim()) {
+                    }}
+                    placeholder="Add tag..."
+                    className="flex-1 h-12 px-4 rounded-2xl bg-[#16161B] border border-white/[0.12] text-sm font-medium text-[#F4F4F5] placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newTag.trim()) return;
                       onUpdateData((prev) => ({
                         ...prev,
                         tradeTags: [...prev.tradeTags, { id: uid('tag'), name: newTag.trim() }],
                       }));
                       setNewTag('');
-                    }
-                  }}
-                  placeholder="Add tag..."
-                  className="obsidian-input flex-1 px-3.5 py-2 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!newTag.trim()) return;
-                    onUpdateData((prev) => ({
-                      ...prev,
-                      tradeTags: [...prev.tradeTags, { id: uid('tag'), name: newTag.trim() }],
-                    }));
-                    setNewTag('');
-                  }}
-                  className="px-4 py-2 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold cursor-pointer"
-                >
-                  Add
-                </button>
-              </div>
-              <div className="divide-y divide-white/[0.06]">
-                {data.tradeTags.map((tg) => (
-                  <div key={tg.id} className="flex items-center justify-between py-2.5">
-                    <span className="text-sm text-[#F4F4F5]">#{tg.name}</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateData((prev) => ({
-                          ...prev,
-                          tradeTags: prev.tradeTags.filter((item) => item.id !== tg.id),
-                        }))
-                      }
-                      className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-400 cursor-pointer"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    }}
+                    className="inline-flex items-center gap-1.5 h-12 px-5 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors cursor-pointer shrink-0"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add
+                  </button>
+                </div>
+
+                {data.tradeTags.length === 0 ? (
+                  <p className="text-sm text-zinc-500 mt-5">No trade tags configured yet.</p>
+                ) : (
+                  <div className="flex flex-wrap gap-2.5 mt-6">
+                    {data.tradeTags.map((tg) => (
+                      <div
+                        key={tg.id}
+                        className="inline-flex items-center gap-2.5 pl-4 pr-2.5 py-2.5 rounded-2xl bg-[#16161B] border border-white/[0.10]"
+                      >
+                        <span className="text-sm font-medium text-[#F4F4F5]">#{tg.name}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateData((prev) => ({
+                              ...prev,
+                              tradeTags: prev.tradeTags.filter((item) => item.id !== tg.id),
+                            }))
+                          }
+                          className="p-1 rounded-lg text-zinc-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                          aria-label={`Delete tag ${tg.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
             </div>
           </div>
@@ -1359,119 +1722,242 @@ export function SettingsView({
 
         {/* ==================== BACKUP & RESTORE ==================== */}
         {subPage === 'BACKUP' && (
-          <div className="space-y-4">
-            <div className="bento-card p-5 space-y-3.5">
-              <div>
-                <h3 className="text-sm font-semibold text-[#F4F4F5]">Full JSON Backup (Schema v9)</h3>
-                <p className="text-xs text-zinc-400 mt-1">
-                  100% compatible with the Journal Android app. Includes accounts, capital flows, rules, trades, MTM updates, partial exits, and settings.
-                </p>
+          <div>
+            {/* Mobile-only Back button */}
+            <div className="md:hidden mb-4">
+              <button
+                type="button"
+                onClick={() => (showBackToSettingsHome ? setSubPage('HOME') : onBack())}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#1E1E25] border border-white/[0.12] text-xs font-medium text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {showBackToSettingsHome ? t(lang, 'settings') : t(lang, 'back')}
+              </button>
+            </div>
+
+            {/* Top-Left Large Title */}
+            <div className="pb-6 border-b border-white/[0.08]">
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#F4F4F5] text-left">
+                {t(lang, 'backupAndRestore')}
+              </h1>
+            </div>
+
+            {/* 3-Column Borderless Backup Options */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-8 lg:gap-10 mt-9">
+              {/* Column 1: Full Backup (.ZIP) — Primary Highlighted Option */}
+              <div className="flex flex-col justify-between space-y-6">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <Archive className="h-5 w-5 text-[#F4F4F5]" />
+                      <h2 className="text-base font-semibold text-[#F4F4F5]">Full Backup (.ZIP)</h2>
+                    </div>
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">
+                      Recommended
+                    </span>
+                  </div>
+                  <p className="text-sm text-zinc-400 leading-relaxed">
+                    Complete archive compatible with Android <span className="font-num text-zinc-300">BackupManager</span>. Packages all accounts, rules, trades, MTM logs, partial exits, settings, and Before/After chart screenshots.
+                  </p>
+                  <div className="font-num text-xs text-zinc-500 pt-1">
+                    {data.trades.length} trades · {embeddedPhotoCount} chart{' '}
+                    {embeddedPhotoCount === 1 ? 'photo' : 'photos'}
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 pt-2">
+                  <button
+                    type="button"
+                    disabled={zipBusy !== null}
+                    onClick={handleExportZip}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    <Download className="h-4 w-4" />
+                    {zipBusy === 'export' ? 'Packaging ZIP...' : 'Export Full ZIP'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={zipBusy !== null}
+                    onClick={() => zipInputRef.current?.click()}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-[#16161B] border border-white/[0.12] text-[#F4F4F5] text-sm font-semibold hover:bg-[#1E1E25] hover:border-white/[0.2] transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    <Upload className="h-4 w-4" />
+                    {zipBusy === 'import' ? 'Restoring ZIP...' : 'Import Full ZIP'}
+                  </button>
+                  <input
+                    ref={zipInputRef}
+                    type="file"
+                    accept=".zip,application/zip,application/x-zip-compressed"
+                    onChange={handleImportZip}
+                    className="hidden"
+                  />
+                </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleExportJson}
-                  className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white cursor-pointer"
-                >
-                  <Download className="h-4 w-4" />
-                  Export JSON v9
-                </button>
-                <button
-                  type="button"
-                  onClick={() => jsonInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl bg-[#1D1D22] text-[#F4F4F5] text-xs font-semibold hover:bg-[#27272F] cursor-pointer"
-                >
-                  <Upload className="h-4 w-4" />
-                  Import JSON v9
-                </button>
-                <input
-                  ref={jsonInputRef}
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={handleImportJson}
-                  className="hidden"
-                />
+
+              {/* Column 2: JSON v9 Backup (.JSON) */}
+              <div className="flex flex-col justify-between space-y-6 lg:border-l lg:border-white/[0.08] lg:pl-10">
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <FileJson className="h-5 w-5 text-zinc-300" />
+                    <h2 className="text-base font-semibold text-[#F4F4F5]">JSON v9 Backup (.JSON)</h2>
+                  </div>
+                  <p className="text-sm text-zinc-400 leading-relaxed">
+                    Lightweight Schema v9 data-only export compatible with the Android app. Includes accounts, capital flows, rules, trades, MTM history, partial exits, and settings.
+                  </p>
+                  <div className="font-num text-xs text-zinc-500 pt-1">
+                    {data.accounts.length} accounts · {data.rules.length} rules
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={handleExportJson}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-[#16161B] border border-white/[0.12] text-[#F4F4F5] text-sm font-semibold hover:bg-[#1E1E25] hover:border-white/[0.2] transition-colors cursor-pointer"
+                  >
+                    <Download className="h-4 w-4" />
+                    Export JSON v9
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => jsonInputRef.current?.click()}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-[#16161B] border border-white/[0.12] text-zinc-300 text-sm font-semibold hover:text-[#F4F4F5] hover:bg-[#1E1E25] hover:border-white/[0.2] transition-colors cursor-pointer"
+                  >
+                    <Upload className="h-4 w-4" />
+                    Import JSON v9
+                  </button>
+                  <input
+                    ref={jsonInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleImportJson}
+                    className="hidden"
+                  />
+                </div>
+              </div>
+
+              {/* Column 3: CSV Trades (.CSV) */}
+              <div className="flex flex-col justify-between space-y-6 lg:border-l lg:border-white/[0.08] lg:pl-10">
+                <div className="space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <FileSpreadsheet className="h-5 w-5 text-zinc-300" />
+                    <h2 className="text-base font-semibold text-[#F4F4F5]">CSV Trades (.CSV)</h2>
+                  </div>
+                  <p className="text-sm text-zinc-400 leading-relaxed">
+                    Spreadsheet-friendly trade ledger for Excel or Google Sheets analysis. Importing a CSV appends new trade rows without overwriting existing history.
+                  </p>
+                  <div className="font-num text-xs text-zinc-500 pt-1">
+                    {data.trades.length} trade rows ready
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-[#16161B] border border-white/[0.12] text-[#F4F4F5] text-sm font-semibold hover:bg-[#1E1E25] hover:border-white/[0.2] transition-colors cursor-pointer"
+                  >
+                    <Download className="h-4 w-4" />
+                    Export CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => csvInputRef.current?.click()}
+                    className="w-full inline-flex items-center justify-center gap-2 py-3.5 px-5 rounded-2xl bg-[#16161B] border border-white/[0.12] text-zinc-300 text-sm font-semibold hover:text-[#F4F4F5] hover:bg-[#1E1E25] hover:border-white/[0.2] transition-colors cursor-pointer"
+                  >
+                    <Upload className="h-4 w-4" />
+                    Import CSV
+                  </button>
+                  <input
+                    ref={csvInputRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    onChange={handleImportCsv}
+                    className="hidden"
+                  />
+                </div>
               </div>
             </div>
 
-            <div className="bento-card p-5 space-y-3.5">
-              <div>
-                <h3 className="text-sm font-semibold text-[#F4F4F5]">Trades CSV</h3>
-                <p className="text-xs text-zinc-400 mt-1">
-                  Export or append trades using spreadsheet-compatible CSV format.
-                </p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleExportCsv}
-                  className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl bg-[#1D1D22] text-[#F4F4F5] text-xs font-semibold hover:bg-[#27272F] cursor-pointer"
-                >
-                  <Download className="h-4 w-4" />
-                  Export CSV
-                </button>
-                <button
-                  type="button"
-                  onClick={() => csvInputRef.current?.click()}
-                  className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-2xl bg-[#1D1D22] text-[#F4F4F5] text-xs font-semibold hover:bg-[#27272F] cursor-pointer"
-                >
-                  <Upload className="h-4 w-4" />
-                  Import CSV
-                </button>
-                <input
-                  ref={csvInputRef}
-                  type="file"
-                  accept=".csv,text/csv"
-                  onChange={handleImportCsv}
-                  className="hidden"
-                />
-              </div>
+            <div className="mt-10 pt-6 border-t border-white/[0.08] text-xs text-zinc-500 leading-relaxed">
+              Your local-only Custom Gemini API Key is stored exclusively in this browser and is automatically excluded from all ZIP, JSON, and CSV exports.
             </div>
           </div>
         )}
 
         {/* ==================== STORAGE & CLEAN-UP ==================== */}
         {subPage === 'STORAGE' && (
-          <div className="space-y-4">
-            <div className="bento-card p-5 space-y-3">
-              <h3 className="text-sm font-semibold text-[#F4F4F5]">Local Storage Footprint</h3>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-                <div>
-                  <div className="text-[11px] text-zinc-500">Storage</div>
-                  <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
-                    {storageSizeKb} KB
-                  </div>
+          <div>
+            {/* Mobile-only Back button */}
+            <div className="md:hidden mb-4">
+              <button
+                type="button"
+                onClick={() => (showBackToSettingsHome ? setSubPage('HOME') : onBack())}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#1E1E25] border border-white/[0.12] text-xs font-medium text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {showBackToSettingsHome ? t(lang, 'settings') : t(lang, 'back')}
+              </button>
+            </div>
+
+            {/* Top-Left Large Title */}
+            <div className="pb-6 border-b border-white/[0.08]">
+              <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[#F4F4F5] text-left">
+                {t(lang, 'storageAndCleanup')}
+              </h1>
+            </div>
+
+            {/* Clean Horizontal Stat Row directly on #09090B */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-8 mt-9">
+              <div>
+                <div className="text-sm font-medium text-zinc-400">Local Storage Size</div>
+                <div className="font-num text-3xl sm:text-4xl font-bold text-[#F4F4F5] mt-2">
+                  {storageSizeKb} <span className="text-lg font-semibold text-zinc-400">KB</span>
                 </div>
-                <div>
-                  <div className="text-[11px] text-zinc-500">Trades</div>
-                  <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
-                    {data.trades.length}
-                  </div>
+                <div className="text-xs text-zinc-500 mt-1.5">Browser local persistence</div>
+              </div>
+
+              <div>
+                <div className="text-sm font-medium text-zinc-400">Trades Stored</div>
+                <div className="font-num text-3xl sm:text-4xl font-bold text-[#F4F4F5] mt-2">
+                  {data.trades.length}
                 </div>
-                <div>
-                  <div className="text-[11px] text-zinc-500">MTM Logs</div>
-                  <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
-                    {data.mtmUpdates.length}
-                  </div>
+                <div className="font-num text-xs text-zinc-500 mt-1.5">
+                  {data.mtmUpdates.length} MTM · {data.partialExits.length} partials
                 </div>
-                <div>
-                  <div className="text-[11px] text-zinc-500">Partials</div>
-                  <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
-                    {data.partialExits.length}
-                  </div>
+              </div>
+
+              <div>
+                <div className="text-sm font-medium text-zinc-400">Embedded Chart Photos</div>
+                <div className="font-num text-3xl sm:text-4xl font-bold text-[#F4F4F5] mt-2">
+                  {embeddedPhotoCount}
+                </div>
+                <div className="text-xs text-zinc-500 mt-1.5">Before &amp; After screenshots</div>
+              </div>
+
+              <div>
+                <div className="text-sm font-medium text-zinc-400">Accounts</div>
+                <div className="font-num text-3xl sm:text-4xl font-bold text-[#F4F4F5] mt-2">
+                  {data.accounts.length}
+                </div>
+                <div className="font-num text-xs text-zinc-500 mt-1.5">
+                  {data.rules.length} rules · {data.capitalTransactions.length} capital logs
                 </div>
               </div>
             </div>
 
-            <div className="bento-card p-5 border-rose-500/20 space-y-3">
-              <h3 className="text-sm font-semibold text-rose-400">Danger Zone</h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Resetting wipes all accounts, trades, checklists, MTM history, and restores default settings. Export a JSON v9 backup first.
-              </p>
+            {/* Subtle Divider + Clean Borderless Danger Zone */}
+            <div className="mt-12 pt-8 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6">
+              <div className="max-w-xl">
+                <h2 className="text-base font-semibold text-rose-400">Danger Zone</h2>
+                <p className="text-sm text-zinc-400 mt-1.5 leading-relaxed">
+                  Resetting permanently wipes all local accounts, trades, embedded chart photos, checklists, MTM history, and restores default settings. Export a Full ZIP backup first if you want to keep your records.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setResetModalOpen(true)}
-                className="px-4 py-2.5 rounded-2xl bg-rose-500/15 text-rose-400 border border-rose-500/25 text-xs font-semibold hover:bg-rose-500/25 cursor-pointer"
+                className="shrink-0 px-7 py-3.5 min-w-[190px] rounded-2xl bg-rose-500/15 text-rose-400 border border-rose-500/30 text-sm font-semibold hover:bg-rose-500/25 transition-colors cursor-pointer"
               >
                 Reset All Data
               </button>
