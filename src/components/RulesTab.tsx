@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowDown,
   ArrowRight,
@@ -29,6 +30,9 @@ import {
 import { formatCountdown, formatMoney, formatPercent } from '../utils/format';
 import { t } from '../utils/i18n';
 import { uid } from '../utils/storage';
+import { EmptyStateCandles } from './EmptyStateCandles';
+import { AnimatedNumber, KpiSheenBar, obsidianEase, obsidianSpring } from './MotionPrimitives';
+import { PairLabel } from './PairLabel';
 import { TradeNumberBadge } from './TradeNumberBadge';
 
 interface RulesTabProps {
@@ -154,7 +158,7 @@ function UnifiedChecklistCard({
   };
 
   return (
-    <section className="w-full rounded-3xl bg-[#1A1A20] border border-white/[0.11] overflow-hidden h-fit">
+    <section className="w-full rounded-3xl bg-[#141419] border border-white/[0.08] overflow-hidden h-fit">
       <div className="p-4 pb-3.5 space-y-3">
         {/* Row 1: Pre-Trade Checklist + N/M pill */}
         <div className="flex items-center gap-2 min-w-0">
@@ -174,28 +178,44 @@ function UnifiedChecklistCard({
 
         {/* Row 2: Compact Future | Spot Toggle (left) + Edit / Reset / + Add (right) */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="inline-flex w-fit rounded-lg bg-[#22222A] border border-white/[0.08] p-0.5">
+          <div className="inline-grid grid-cols-2 shrink-0 rounded-lg bg-[#22222A] border border-white/[0.08] p-0.5">
             <button
               type="button"
               onClick={() => handleSwitchMarket('FUTURE')}
-              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              className={`relative px-3 py-1 rounded-md text-xs font-semibold text-center transition-colors cursor-pointer ${
                 marketType === 'FUTURE'
-                  ? 'bg-[#F4F4F5] text-[#09090B]'
+                  ? 'text-[#09090B]'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              {t(lang, 'future')}
+              {marketType === 'FUTURE' && (
+                <motion.div
+                  layoutId="rules-market-pill"
+                  layoutDependency={marketType}
+                  transition={obsidianSpring}
+                  className="absolute inset-0 z-0 pointer-events-none rounded-md bg-[#F4F4F5]"
+                />
+              )}
+              <span className="relative z-10">{t(lang, 'future')}</span>
             </button>
             <button
               type="button"
               onClick={() => handleSwitchMarket('SPOT')}
-              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+              className={`relative px-3 py-1 rounded-md text-xs font-semibold text-center transition-colors cursor-pointer ${
                 marketType === 'SPOT'
-                  ? 'bg-[#F4F4F5] text-[#09090B]'
+                  ? 'text-[#09090B]'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              {t(lang, 'spot')}
+              {marketType === 'SPOT' && (
+                <motion.div
+                  layoutId="rules-market-pill"
+                  layoutDependency={marketType}
+                  transition={obsidianSpring}
+                  className="absolute inset-0 z-0 pointer-events-none rounded-md bg-[#F4F4F5]"
+                />
+              )}
+              <span className="relative z-10">{t(lang, 'spot')}</span>
             </button>
           </div>
 
@@ -239,7 +259,7 @@ function UnifiedChecklistCard({
         {/* Thin Animated Progress Bar */}
         <div className="h-1 w-full rounded-full bg-[#262630] overflow-hidden">
           <div
-            className={`h-full rounded-full transition-all duration-300 ${
+            className={`h-full rounded-full transition-all duration-300 ease-out ${
               allChecked ? 'bg-emerald-500' : 'bg-[#F4F4F5]'
             }`}
             style={{ width: `${progressPct}%` }}
@@ -283,11 +303,17 @@ function UnifiedChecklistCard({
       {/* Clean Divider-Separated Checklist Rows */}
       <div className="flex flex-col">
         {rules.length === 0 ? (
-          <div className="flex items-center justify-center px-5 py-8 text-center text-xs text-zinc-500 border-t border-white/[0.06]">
-            <span>
-              No {marketType === 'FUTURE' ? 'Future' : 'Spot'} rules configured yet. Tap{' '}
-              <span className="text-zinc-300 font-medium">+ Add</span> to build your checklist.
-            </span>
+          <div className="flex items-center justify-center px-5 py-8 bg-[#0D0D11] border-t border-white/[0.06]">
+            <EmptyStateCandles
+              compact
+              title={`No ${marketType === 'FUTURE' ? 'Future' : 'Spot'} Rules Found`}
+              subtitle={
+                <>
+                  Tap <span className="text-zinc-300 font-medium">+ Add</span> to build your
+                  checklist.
+                </>
+              }
+            />
           </div>
         ) : (
           <div className="divide-y divide-white/[0.06] border-t border-white/[0.06]">
@@ -303,7 +329,9 @@ function UnifiedChecklistCard({
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     {!editMode && (
-                      <div
+                      <motion.div
+                        animate={rule.isChecked ? { scale: [1, 1.18, 1] } : { scale: 1 }}
+                        transition={{ duration: 0.24, ease: obsidianEase }}
                         className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
                           rule.isChecked
                             ? 'bg-emerald-500 border-emerald-500 text-[#09090B]'
@@ -311,7 +339,7 @@ function UnifiedChecklistCard({
                         }`}
                       >
                         {rule.isChecked && <Check className="h-3.5 w-3.5 stroke-[3]" />}
-                      </div>
+                      </motion.div>
                     )}
 
                     {isEditingThis ? (
@@ -336,7 +364,7 @@ function UnifiedChecklistCard({
                       <span
                         className={`text-sm leading-snug transition-colors ${
                           rule.isChecked && !editMode
-                            ? 'text-zinc-500 line-through'
+                            ? 'text-zinc-500'
                             : 'text-[#F4F4F5]'
                         }`}
                       >
@@ -394,18 +422,27 @@ function UnifiedChecklistCard({
       </div>
 
       {/* Emerald CTA when 100% checked & SAFE */}
-      {allRulesPassedAndSafe && (
-        <div className="p-3.5 border-t border-white/[0.06] bg-emerald-500/[0.04]">
-          <button
-            type="button"
-            onClick={() => onLogTradeFromChecklist(marketType)}
-            className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-500 text-[#09090B] text-sm font-semibold hover:bg-emerald-400 transition-colors cursor-pointer"
+      <AnimatePresence initial={false}>
+        {allRulesPassedAndSafe && (
+          <motion.div
+            key="all-rules-passed-cta"
+            initial={{ opacity: 0, y: 8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 4, scale: 0.98 }}
+            transition={{ duration: 0.22, ease: obsidianEase }}
+            className="p-3.5 border-t border-white/[0.06] bg-emerald-500/[0.04]"
           >
-            All Rules Passed · Log {marketType === 'FUTURE' ? 'Future' : 'Spot'}
-            <ArrowRight className="h-4 w-4" />
-          </button>
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={() => onLogTradeFromChecklist(marketType)}
+              className="cta-sheen-sweep tap-press w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-emerald-500 text-[#09090B] text-sm font-semibold hover:bg-emerald-400 transition-colors cursor-pointer"
+            >
+              All Rules Passed · Log {marketType === 'FUTURE' ? 'Future' : 'Spot'}
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </section>
   );
 }
@@ -469,7 +506,7 @@ function SystemDisciplineCard({ trades }: SystemDisciplineCardProps) {
       : 'text-rose-400';
 
   return (
-    <section className="rounded-2xl bg-[#1A1A20] border border-white/[0.11] p-3 h-fit space-y-2.5">
+    <section className="rounded-2xl bg-[#141419] border border-white/[0.08] p-3 h-fit space-y-2.5">
       {/* Header */}
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-[#F4F4F5]">System Discipline</h2>
@@ -478,21 +515,28 @@ function SystemDisciplineCard({ trades }: SystemDisciplineCardProps) {
 
       {/* Top 3-Column Compact KPI Strip */}
       <div className="grid grid-cols-3 gap-2">
-        <div className="rounded-xl bg-[#22222A] border border-white/[0.08] p-2">
+        <div className="rounded-xl bg-[#0E0E13] border border-white/[0.06] p-2">
           <div className="text-[10px] text-zinc-400 truncate">Score</div>
           <div className={`font-num text-base font-bold mt-0.5 leading-tight ${scoreColorClass}`}>
-            {metrics.total > 0 ? `${metrics.score.toFixed(0)}%` : '—'}
+            {metrics.total > 0 ? (
+              <AnimatedNumber
+                value={metrics.score}
+                format={(v) => `${v.toFixed(0)}%`}
+              />
+            ) : (
+              '—'
+            )}
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#22222A] border border-white/[0.08] p-2">
+        <div className="rounded-xl bg-[#0E0E13] border border-white/[0.06] p-2">
           <div className="text-[10px] text-zinc-400 truncate">Current Streak</div>
           <div className="font-num text-base font-bold text-[#F4F4F5] mt-0.5 leading-tight">
             🔥 {metrics.currentStreak}
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#22222A] border border-white/[0.08] p-2">
+        <div className="rounded-xl bg-[#0E0E13] border border-white/[0.06] p-2">
           <div className="text-[10px] text-zinc-400 truncate">Best Streak</div>
           <div className="font-num text-base font-bold text-[#F4F4F5] mt-0.5 leading-tight">
             {metrics.bestStreak}
@@ -501,13 +545,26 @@ function SystemDisciplineCard({ trades }: SystemDisciplineCardProps) {
       </div>
 
       {/* Sleek 15-Trade GitHub Dot Strip */}
+      {metrics.total === 0 ? (
+        <div className="rounded-xl bg-[#0D0D11] border border-white/[0.06] px-3 py-5">
+          <EmptyStateCandles
+            compact
+            title="No Discipline History Yet"
+            subtitle="Log trades to track rule compliance streaks."
+          />
+        </div>
+      ) : (
       <div className="space-y-1.5">
         <div className="flex items-center gap-1">
           {metrics.slots.map((trade, idx) => {
             if (!trade) {
               return (
-                <div
+                <motion.div
                   key={`empty-${idx}`}
+                  initial={{ opacity: 0, scaleY: 0.35 }}
+                  animate={{ opacity: 1, scaleY: 1 }}
+                  transition={{ delay: idx * 0.02, duration: 0.2, ease: 'easeOut' }}
+                  style={{ transformOrigin: 'bottom' }}
                   className="h-3.5 flex-1 rounded bg-[#262630]"
                   aria-hidden="true"
                 />
@@ -539,14 +596,21 @@ function SystemDisciplineCard({ trades }: SystemDisciplineCardProps) {
                 onMouseEnter={() => setHoveredSlot(idx)}
                 onMouseLeave={() => setHoveredSlot((prev) => (prev === idx ? null : prev))}
               >
-                <button
-                  type="button"
-                  onFocus={() => setHoveredSlot(idx)}
-                  onBlur={() => setHoveredSlot((prev) => (prev === idx ? null : prev))}
-                  title={tooltipText}
-                  aria-label={tooltipText}
-                  className={`block h-3.5 w-full rounded ${bgColor} transition-transform duration-150 hover:scale-y-125 hover:brightness-110 focus:outline-none focus:ring-1 focus:ring-white/60 cursor-pointer`}
-                />
+                <motion.div
+                  initial={{ opacity: 0, scaleY: 0.35 }}
+                  animate={{ opacity: 1, scaleY: 1 }}
+                  transition={{ delay: idx * 0.02, duration: 0.2, ease: 'easeOut' }}
+                  style={{ transformOrigin: 'bottom' }}
+                >
+                  <button
+                    type="button"
+                    onFocus={() => setHoveredSlot(idx)}
+                    onBlur={() => setHoveredSlot((prev) => (prev === idx ? null : prev))}
+                    title={tooltipText}
+                    aria-label={tooltipText}
+                    className={`block h-3.5 w-full rounded ${bgColor} transition-transform duration-150 hover:scale-y-125 hover:brightness-110 focus:outline-none focus:ring-1 focus:ring-white/60 cursor-pointer`}
+                  />
+                </motion.div>
                 {hoveredSlot === idx && (
                   <div
                     role="tooltip"
@@ -554,7 +618,7 @@ function SystemDisciplineCard({ trades }: SystemDisciplineCardProps) {
                   >
                     <TradeNumberBadge number={trade.tradeNumber} size="xs" />
                     <span>
-                      {trade.pair} · {ruleCheckLabel(trade.ruleCheck)} · {trade.status}
+                      <PairLabel pair={trade.pair} /> · {ruleCheckLabel(trade.ruleCheck)} · {trade.status}
                     </span>
                   </div>
                 )}
@@ -579,6 +643,7 @@ function SystemDisciplineCard({ trades }: SystemDisciplineCardProps) {
           </span>
         </div>
       </div>
+      )}
     </section>
   );
 }
@@ -646,7 +711,7 @@ function CostOfBreakingRulesCard({
   const wrGap = followed.winRate - broke.winRate;
 
   return (
-    <section className="rounded-2xl bg-[#1A1A20] border border-white/[0.11] p-3 h-fit space-y-2">
+    <section className="rounded-2xl bg-[#141419] border border-white/[0.08] p-3 h-fit space-y-2">
       {/* Header */}
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-zinc-100">Cost of Breaking Rules</h2>
@@ -656,7 +721,7 @@ function CostOfBreakingRulesCard({
       {/* 2-Column Compact Side-by-Side Comparison */}
       <div className="grid grid-cols-2 gap-2">
         {/* Left Tile — Followed (Checked) */}
-        <div className="rounded-xl bg-[#22222A] p-2.5 border border-emerald-500/25 min-w-0">
+        <div className="rounded-xl bg-[#0E0E13] p-2.5 border border-emerald-500/25 min-w-0">
           <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
             <span className="h-1.5 w-1.5 rounded-full bg-[#10B981] shrink-0" />
             <span className="truncate">Followed Rules</span>
@@ -666,7 +731,11 @@ function CostOfBreakingRulesCard({
               followed.netPnlDollar < 0 ? 'text-[#F43F5E]' : 'text-[#10B981]'
             }`}
           >
-            {formatMoney(followed.netPnlDollar, currency, privacyMode, { signed: true })}
+            <AnimatedNumber
+              value={followed.netPnlDollar}
+              privacyMode={privacyMode}
+              format={(v) => formatMoney(v, currency, privacyMode, { signed: true })}
+            />
           </div>
           <div className="font-num text-[11px] text-zinc-300 mt-0.5 truncate">
             {followed.winRate.toFixed(0)}% WR · {followed.avgR >= 0 ? '+' : ''}
@@ -678,7 +747,7 @@ function CostOfBreakingRulesCard({
         </div>
 
         {/* Right Tile — Broke (Some / Not) */}
-        <div className="rounded-xl bg-[#22222A] p-2.5 border border-rose-500/25 min-w-0">
+        <div className="rounded-xl bg-[#0E0E13] p-2.5 border border-rose-500/25 min-w-0">
           <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
             <span className="h-1.5 w-1.5 rounded-full bg-[#F43F5E] shrink-0" />
             <span className="truncate">Broke Rules</span>
@@ -688,7 +757,11 @@ function CostOfBreakingRulesCard({
               broke.netPnlDollar > 0 ? 'text-[#10B981]' : 'text-[#F43F5E]'
             }`}
           >
-            {formatMoney(broke.netPnlDollar, currency, privacyMode, { signed: true })}
+            <AnimatedNumber
+              value={broke.netPnlDollar}
+              privacyMode={privacyMode}
+              format={(v) => formatMoney(v, currency, privacyMode, { signed: true })}
+            />
           </div>
           <div className="font-num text-[11px] text-zinc-300 mt-0.5 truncate">
             {broke.winRate.toFixed(0)}% WR · {broke.avgR >= 0 ? '+' : ''}
@@ -702,7 +775,7 @@ function CostOfBreakingRulesCard({
 
       {/* Compact Bottom 1-Line Insight Strip */}
       <div
-        className={`rounded-xl bg-[#131318] border border-white/[0.06] py-1.5 px-2.5 text-[11px] leading-snug ${
+        className={`rounded-xl bg-[#0E0E13] border border-white/[0.06] py-1.5 px-2.5 text-[11px] leading-snug ${
           broke.count === 0
             ? 'text-emerald-400'
             : broke.netPnlDollar < 0
@@ -814,14 +887,14 @@ function LiveSessionEdgeCard({
         };
 
   return (
-    <section className="rounded-2xl bg-[#1A1A20] border border-white/[0.11] p-3 h-full flex flex-col justify-between gap-2">
+    <section className="rounded-2xl bg-[#141419] border border-white/[0.08] p-3 h-full flex flex-col justify-between gap-2">
       {/* Top Line */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="relative flex h-2 w-2 shrink-0" aria-hidden="true">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
-          </span>
+          <span
+            className="live-dot-pulse inline-flex h-2 w-2 shrink-0 rounded-full bg-emerald-500"
+            aria-hidden="true"
+          />
           <span
             className="font-num text-[10px] font-semibold uppercase tracking-wider text-zinc-400 whitespace-nowrap"
             title={`Timezone: ${sessionTimezone}`}
@@ -922,7 +995,7 @@ function PreSessionMindsetCard() {
       : { label: 'Check in', className: 'text-zinc-500' };
 
   return (
-    <section className="rounded-2xl bg-[#1A1A20] border border-white/[0.11] p-3 h-full flex flex-col justify-between gap-2">
+    <section className="rounded-2xl bg-[#141419] border border-white/[0.08] p-3 h-full flex flex-col justify-between gap-2">
       {/* Top Line */}
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -949,13 +1022,21 @@ function PreSessionMindsetCard() {
               key={option}
               type="button"
               onClick={() => handleSelect(option)}
-              className={`py-1 px-1 text-[11px] font-semibold rounded-lg border transition-colors cursor-pointer truncate ${
+              className={`tap-press py-1 px-1 text-[11px] font-semibold rounded-lg border transition-all duration-150 cursor-pointer truncate ${
                 isActive
                   ? activeStyle
-                  : 'bg-[#22222A] text-zinc-400 border-white/[0.08] hover:text-zinc-200'
+                  : 'bg-[#101015] text-zinc-400 border-white/[0.06] hover:text-zinc-200 hover:border-white/[0.12]'
               }`}
             >
-              {option}
+              <motion.span
+                key={isActive ? 'active' : 'idle'}
+                initial={isActive ? { scale: 0.9 } : false}
+                animate={{ scale: 1 }}
+                transition={{ duration: 0.16, ease: 'easeOut' }}
+                className="inline-block"
+              >
+                {option}
+              </motion.span>
             </button>
           );
         })}
@@ -1021,7 +1102,7 @@ export function RulesTab({
   return (
     <div className="space-y-3">
       {/* Collapsible DISCIPLINE PROTOCOL Banner */}
-      <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] overflow-hidden">
+      <div className="rounded-3xl bg-[#141419] border border-white/[0.08] overflow-hidden">
         <button
           type="button"
           onClick={() => setProtocolOpen((v) => !v)}
@@ -1086,14 +1167,14 @@ export function RulesTab({
           </div>
         )}
 
-        {/* 4-Column Desktop / 2x2 Mobile Compact Bento Tiles (clickable -> Settings -> Risk Limit) */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {/* Unified 4-Column Desktop / 2x2 Mobile KPI Strip (clickable -> Settings -> Risk Limit) */}
+        <KpiSheenBar className="rounded-2xl bg-[#1A1A20] border border-white/[0.10] grid grid-cols-2 lg:grid-cols-4 lg:divide-x divide-white/[0.08] overflow-hidden">
           {/* Daily PnL */}
           <button
             type="button"
             onClick={onOpenRiskLimitSettings}
-            className={`rounded-3xl bg-[#1A1A20] border p-3 text-left hover:bg-[#202028] transition-colors cursor-pointer ${
-              dailyBreached ? 'border-rose-500/40' : 'border-white/[0.11]'
+            className={`p-4 text-left hover:bg-[#202028] transition-colors cursor-pointer min-w-0 border-b border-r border-white/[0.08] lg:border-b-0 lg:border-r-0 ${
+              dailyBreached ? 'bg-rose-500/[0.06] ring-1 ring-inset ring-rose-500/35' : ''
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -1124,8 +1205,8 @@ export function RulesTab({
           <button
             type="button"
             onClick={onOpenRiskLimitSettings}
-            className={`rounded-3xl bg-[#1A1A20] border p-3 text-left hover:bg-[#202028] transition-colors cursor-pointer ${
-              weeklyBreached ? 'border-rose-500/40' : 'border-white/[0.11]'
+            className={`p-4 text-left hover:bg-[#202028] transition-colors cursor-pointer min-w-0 border-b border-white/[0.08] lg:border-b-0 ${
+              weeklyBreached ? 'bg-rose-500/[0.06] ring-1 ring-inset ring-rose-500/35' : ''
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -1156,8 +1237,8 @@ export function RulesTab({
           <button
             type="button"
             onClick={onOpenRiskLimitSettings}
-            className={`rounded-3xl bg-[#1A1A20] border p-3 text-left hover:bg-[#202028] transition-colors cursor-pointer ${
-              futuresBreached ? 'border-rose-500/40' : 'border-white/[0.11]'
+            className={`p-4 text-left hover:bg-[#202028] transition-colors cursor-pointer min-w-0 border-r border-white/[0.08] lg:border-r-0 ${
+              futuresBreached ? 'bg-rose-500/[0.06] ring-1 ring-inset ring-rose-500/35' : ''
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -1177,11 +1258,15 @@ export function RulesTab({
               </span>
             </div>
             <div className="mt-1.5 h-1 w-full rounded-full bg-[#262630] overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all ${
+              <motion.div
+                initial={{ scaleX: 0 }}
+                animate={{ scaleX: 1 }}
+                transition={{ duration: 0.45, ease: obsidianEase }}
+                className={`h-full rounded-full transition-[width,background-color] duration-300 ease-out ${
                   futuresBreached ? 'bg-rose-500' : 'bg-[#F4F4F5]'
                 }`}
                 style={{
+                  transformOrigin: 'left',
                   width: `${Math.min(
                     100,
                     data.settings.maxActiveFutures > 0
@@ -1197,8 +1282,8 @@ export function RulesTab({
           <button
             type="button"
             onClick={onOpenRiskLimitSettings}
-            className={`rounded-3xl bg-[#1A1A20] border p-3 text-left hover:bg-[#202028] transition-colors cursor-pointer ${
-              tradesTodayBreached ? 'border-rose-500/40' : 'border-white/[0.11]'
+            className={`p-4 text-left hover:bg-[#202028] transition-colors cursor-pointer min-w-0 ${
+              tradesTodayBreached ? 'bg-rose-500/[0.06] ring-1 ring-inset ring-rose-500/35' : ''
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -1218,11 +1303,15 @@ export function RulesTab({
               </span>
             </div>
             <div className="mt-1.5 h-1 w-full rounded-full bg-[#262630] overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all ${
+              <motion.div
+                initial={{ scaleX: 0 }}
+                animate={{ scaleX: 1 }}
+                transition={{ duration: 0.45, delay: 0.05, ease: obsidianEase }}
+                className={`h-full rounded-full transition-[width,background-color] duration-300 ease-out ${
                   tradesTodayBreached ? 'bg-rose-500' : 'bg-[#F4F4F5]'
                 }`}
                 style={{
+                  transformOrigin: 'left',
                   width: `${Math.min(
                     100,
                     data.settings.maxTradesPerDay > 0
@@ -1233,7 +1322,7 @@ export function RulesTab({
               />
             </div>
           </button>
-        </div>
+        </KpiSheenBar>
       </section>
 
       {/* Flexible Row Layout: Auto-Fit Pre-Trade Checklist (left) + Compact Right Column */}

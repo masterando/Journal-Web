@@ -9,6 +9,7 @@ import {
 import { getAccountBalance } from '../utils/calculations';
 import { formatDateTime, formatMoney } from '../utils/format';
 import { uid } from '../utils/storage';
+import { EmptyStateCandles } from './EmptyStateCandles';
 
 interface AccountsCapitalManagerProps {
   data: JournalDataV9;
@@ -434,8 +435,12 @@ export function AccountsCapitalManager({
             </div>
 
             {accountTxs.length === 0 ? (
-              <div className="py-12 border-t border-white/[0.06] text-sm text-zinc-500">
-                No deposits or withdrawals recorded for this account yet.
+              <div className="rounded-2xl bg-[#121217] border border-white/[0.08] py-10 px-4">
+                <EmptyStateCandles
+                  compact
+                  title="No Transactions Found"
+                  subtitle="No deposits or withdrawals recorded for this account yet."
+                />
               </div>
             ) : (
               <div className="divide-y divide-white/[0.08] border-t border-white/[0.08]">
@@ -723,7 +728,13 @@ export function AccountsCapitalManager({
           <div className="rounded-3xl bg-[#141417] border border-white/[0.08] p-5">
             <div className="text-sm font-semibold text-[#F4F4F5] mb-3">Transaction History</div>
             {accountTxs.length === 0 ? (
-              <p className="text-xs text-zinc-500 py-4 text-center">No deposits or withdrawals recorded yet.</p>
+              <div className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] py-5 px-4">
+                <EmptyStateCandles
+                  compact
+                  title="No Transactions Found"
+                  subtitle="No deposits or withdrawals recorded yet."
+                />
+              </div>
             ) : (
               <div className="divide-y divide-white/[0.06]">
                 {accountTxs.map((tx) => (

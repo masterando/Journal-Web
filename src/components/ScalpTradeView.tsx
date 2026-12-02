@@ -1,11 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, Check, Zap } from 'lucide-react';
+import { Check, Zap } from 'lucide-react';
 import { JournalDataV9, RuleCheckStatus, Trade, TradeSide } from '../types/journal';
-import { calculatePositionSizing, getAccountBalance, getMainAccount } from '../utils/calculations';
+import {
+  calculatePositionSizing,
+  getAccountBalance,
+  getMainAccount,
+  getRecommendedPairs,
+} from '../utils/calculations';
 import { formatMoney } from '../utils/format';
 import { t } from '../utils/i18n';
 import { uid } from '../utils/storage';
+import { obsidianEase, obsidianSpring } from './MotionPrimitives';
+import { PairLabel } from './PairLabel';
 
 interface ScalpTradeViewProps {
   data: JournalDataV9;
@@ -13,15 +20,6 @@ interface ScalpTradeViewProps {
   onBack: () => void;
   onLogScalpTrade: (trade: Trade) => void;
 }
-
-const SCALP_QUICK_PAIRS = [
-  { label: 'BTC', value: 'BTCUSDT' },
-  { label: 'ETH', value: 'ETHUSDT' },
-  { label: 'SOL', value: 'SOLUSDT' },
-  { label: 'XRP', value: 'XRPUSDT' },
-  { label: 'BNB', value: 'BNBUSDT' },
-  { label: 'DOGE', value: 'DOGEUSDT' },
-];
 
 export function ScalpTradeView({
   data,
@@ -36,9 +34,14 @@ export function ScalpTradeView({
     return getAccountBalance(mainAccount, data.capitalTransactions, data.trades, data.partialExits);
   }, [mainAccount, data]);
 
+  const recommendedPairs = useMemo(
+    () => getRecommendedPairs(data.trades, 'FUTURE'),
+    [data.trades]
+  );
+
   const checklistItems = data.settings.scalpChecklistItems;
   const [checkedIndices, setCheckedIndices] = useState<number[]>([]);
-  const [pair, setPair] = useState('BTCUSDT');
+  const [pair, setPair] = useState(() => recommendedPairs[0] ?? 'BTCUSDT.P');
   const [side, setSide] = useState<TradeSide>('LONG');
   const [entryPrice, setEntryPrice] = useState('');
   const [stopLossPrice, setStopLossPrice] = useState('');
@@ -158,7 +161,8 @@ export function ScalpTradeView({
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
-      transition={{ duration: 0.18 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
       onClick={onBack}
       role="dialog"
       aria-modal="true"
@@ -166,35 +170,25 @@ export function ScalpTradeView({
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-md text-[#F4F4F5]"
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.97, y: 10 }}
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        exit={{ opacity: 0, scale: 0.97, y: 6 }}
+        transition={obsidianSpring}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[380px] max-h-[90vh] overflow-y-auto obsidian-scroll rounded-3xl bg-[#121216]/95 border border-white/70 shadow-2xl shadow-black/70 p-3.5 space-y-2.5"
+        className="w-full max-w-[380px] max-h-[90vh] overflow-y-auto obsidian-scroll rounded-3xl bg-[#0B0B0E] border border-white/[0.08] shadow-[0_24px_80px_rgba(0,0,0,0.85)] p-3.5 space-y-2.5"
       >
-        {/* Header */}
-        <div className="flex items-center justify-between gap-3 pb-0.5">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#1A1A20] border border-white/[0.10] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            {t(lang, 'back')}
-          </button>
-
-          <div className="flex items-center gap-1.5">
-            <Zap className="h-4 w-4 text-[#F4F4F5] fill-[#F4F4F5]" />
-            <span className="text-sm font-semibold">{t(lang, 'scalpTrade')}</span>
-          </div>
-
-          <div className="font-num text-xs text-zinc-400">
-            {data.settings.scalpRiskPercent}% · {data.settings.scalpLeverage}x
+        {/* Minimal Centered Header */}
+        <div className="flex items-center justify-center pt-0.5 pb-1">
+          <div className="flex items-center gap-2">
+            <Zap className="h-5 w-5 text-[#F4F4F5] fill-[#F4F4F5]" />
+            <span className="text-lg sm:text-xl font-bold tracking-tight text-[#F4F4F5]">
+              {t(lang, 'scalpTrade')}
+            </span>
           </div>
         </div>
 
         {/* Asset Pair + Compact LONG | SHORT Toggle + Quick Pair Chips */}
-        <div className="rounded-2xl bg-[#1A1A20] border border-white/[0.10] p-3 space-y-2.5">
+        <div className="rounded-2xl bg-[#111115] border border-white/[0.06] p-3 space-y-2.5">
           <div className="flex items-end gap-2">
             <div className="flex-1 min-w-0">
               <label className="block text-[11px] text-zinc-400 mb-1">
@@ -204,19 +198,19 @@ export function ScalpTradeView({
                 type="text"
                 value={pair}
                 onChange={(e) => setPair(e.target.value.toUpperCase())}
-                placeholder="BTCUSDT"
-                className="obsidian-input font-num w-full px-2.5 py-2 text-sm font-semibold uppercase"
+                placeholder="BTCUSDT.P"
+                className="font-num w-full px-2.5 py-2 rounded-[14px] bg-[#09090B] border border-white/[0.08] text-sm font-semibold uppercase text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
               />
             </div>
 
             <div className="shrink-0">
               <label className="block text-[11px] text-zinc-400 mb-1">Side</label>
-              <div className="inline-flex rounded-[12px] bg-[#1D1D22] p-0.5 h-[38px] items-center">
+              <div className="inline-flex rounded-[12px] bg-[#09090B] border border-white/[0.08] p-0.5 h-[38px] items-center">
                 <button
                   type="button"
                   onClick={() => setSide('LONG')}
                   className={`px-2.5 h-full rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
-                    side === 'LONG' ? 'bg-emerald-500/20 text-emerald-400' : 'text-zinc-400'
+                    side === 'LONG' ? 'bg-emerald-500/20 text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
                   LONG
@@ -225,7 +219,7 @@ export function ScalpTradeView({
                   type="button"
                   onClick={() => setSide('SHORT')}
                   className={`px-2.5 h-full rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
-                    side === 'SHORT' ? 'bg-rose-500/20 text-rose-400' : 'text-zinc-400'
+                    side === 'SHORT' ? 'bg-rose-500/20 text-rose-400' : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
                   SHORT
@@ -234,27 +228,27 @@ export function ScalpTradeView({
             </div>
           </div>
 
-          {/* Quick Pair Chips */}
-          <div className="grid grid-cols-6 gap-1">
-            {SCALP_QUICK_PAIRS.map((p) => (
+          {/* 3 Dynamic Recommended Pair Chips */}
+          <div className="grid grid-cols-3 gap-1.5">
+            {recommendedPairs.map((p) => (
               <button
-                key={p.value}
+                key={p}
                 type="button"
-                onClick={() => setPair(p.value)}
-                className={`py-1 rounded-full font-num text-[11px] font-medium text-center transition-colors cursor-pointer ${
-                  pair === p.value
+                onClick={() => setPair(p)}
+                className={`px-2 py-1.5 rounded-full font-num text-[11px] font-medium text-center truncate transition-colors cursor-pointer ${
+                  pair.trim().toUpperCase() === p
                     ? 'bg-[#F4F4F5] text-[#09090B]'
-                    : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                    : 'bg-[#09090B] border border-white/[0.06] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
                 }`}
               >
-                {p.label}
+                <PairLabel pair={p} />
               </button>
             ))}
           </div>
         </div>
 
-        {/* Dynamic Pre-Scalp Check with Frosted Done Overlay */}
-        <div className="rounded-2xl bg-[#1A1A20] border border-white/[0.10] p-3 space-y-2">
+        {/* Dynamic Pre-Scalp Check */}
+        <div className="rounded-2xl bg-[#111115] border border-white/[0.06] p-3 space-y-2">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="text-xs font-semibold text-[#F4F4F5]">{t(lang, 'preScalpCheck')}</h2>
@@ -262,7 +256,7 @@ export function ScalpTradeView({
                 className={`px-2 py-0.5 rounded-full font-num text-[10px] font-semibold ${
                   allChecked
                     ? 'bg-emerald-500/15 text-emerald-400'
-                    : 'bg-[#1D1D22] text-zinc-400'
+                    : 'bg-[#09090B] border border-white/[0.06] text-zinc-400'
                 }`}
               >
                 {checkedIndices.length}/{checklistItems.length}
@@ -281,56 +275,36 @@ export function ScalpTradeView({
             </span>
           </div>
 
-          <div className="relative rounded-xl overflow-hidden">
-            <div
-              className={`divide-y divide-white/[0.06] transition-all duration-200 ${
-                allChecked ? 'blur-[2px] opacity-35 pointer-events-none select-none' : ''
-              }`}
-            >
-              {checklistItems.map((item, idx) => {
-                const isChecked = checkedIndices.includes(idx);
-                return (
-                  <button
-                    key={`${item}_${idx}`}
-                    type="button"
-                    onClick={() => toggleCheck(idx)}
-                    className="w-full flex items-center gap-2.5 py-1.5 text-left hover:bg-white/[0.02] cursor-pointer"
+          <div className="divide-y divide-white/[0.06]">
+            {checklistItems.map((item, idx) => {
+              const isChecked = checkedIndices.includes(idx);
+              return (
+                <button
+                  key={`${item}_${idx}`}
+                  type="button"
+                  onClick={() => toggleCheck(idx)}
+                  className="w-full flex items-center gap-2.5 py-1.5 text-left hover:bg-white/[0.02] cursor-pointer"
+                >
+                  <motion.div
+                    animate={isChecked ? { scale: [1, 1.18, 1] } : { scale: 1 }}
+                    transition={{ duration: 0.24, ease: obsidianEase }}
+                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                      isChecked
+                        ? 'bg-emerald-500 border-emerald-500 text-[#09090B]'
+                        : 'border-white/20'
+                    }`}
                   >
-                    <div
-                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
-                        isChecked
-                          ? 'bg-emerald-500 border-emerald-500 text-[#09090B]'
-                          : 'border-white/20'
-                      }`}
-                    >
-                      {isChecked && <Check className="h-3 w-3 stroke-[3]" />}
-                    </div>
-                    <span className="text-sm text-[#F4F4F5]">{item}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Translucent frosted "✓ Done" overlay when all items checked */}
-            {allChecked && (
-              <button
-                type="button"
-                onClick={() => setCheckedIndices([])}
-                className="absolute inset-0 flex flex-col items-center justify-center bg-[#1A1A20]/60 backdrop-blur-md cursor-pointer transition-opacity"
-                title="Click to reset Pre-Scalp Check"
-              >
-                <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-500/35 text-emerald-300 text-xs font-semibold">
-                  <Check className="h-3.5 w-3.5 stroke-[2.5]" />
-                  Done
-                </span>
-                <span className="text-[10px] text-zinc-400 mt-1">Tap to re-check</span>
-              </button>
-            )}
+                    {isChecked && <Check className="h-3 w-3 stroke-[3]" />}
+                  </motion.div>
+                  <span className="text-sm text-[#F4F4F5]">{item}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
         {/* Prices + Live Calculations */}
-        <div className="rounded-2xl bg-[#1A1A20] border border-white/[0.10] p-3 space-y-2.5">
+        <div className="rounded-2xl bg-[#111115] border border-white/[0.06] p-3 space-y-2.5">
           <div className="grid grid-cols-3 gap-2">
             <div>
               <label className="block text-[11px] text-zinc-400 mb-1 truncate">
@@ -342,7 +316,7 @@ export function ScalpTradeView({
                 value={entryPrice}
                 onChange={(e) => setEntryPrice(e.target.value)}
                 placeholder="0.00"
-                className="obsidian-input font-num w-full px-2.5 py-2 text-xs"
+                className="font-num w-full px-2.5 py-2 rounded-[14px] bg-[#09090B] border border-white/[0.08] text-xs text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
               />
             </div>
             <div>
@@ -355,7 +329,7 @@ export function ScalpTradeView({
                 value={stopLossPrice}
                 onChange={(e) => setStopLossPrice(e.target.value)}
                 placeholder="0.00"
-                className="obsidian-input font-num w-full px-2.5 py-2 text-xs"
+                className="font-num w-full px-2.5 py-2 rounded-[14px] bg-[#09090B] border border-white/[0.08] text-xs text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
               />
             </div>
             <div>
@@ -368,7 +342,7 @@ export function ScalpTradeView({
                 value={takeProfitPrice}
                 onChange={(e) => setTakeProfitPrice(e.target.value)}
                 placeholder="0.00"
-                className="obsidian-input font-num w-full px-2.5 py-2 text-xs"
+                className="font-num w-full px-2.5 py-2 rounded-[14px] bg-[#09090B] border border-white/[0.08] text-xs text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
               />
             </div>
           </div>
@@ -417,7 +391,7 @@ export function ScalpTradeView({
           <button
             type="button"
             onClick={handleSubmit}
-            className="w-full h-10 rounded-xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors cursor-pointer flex items-center justify-center gap-2"
+            className="tap-press w-full h-10 rounded-xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white cursor-pointer flex items-center justify-center gap-2"
           >
             <Zap className="h-4 w-4 fill-[#09090B]" />
             {t(lang, 'logScalpTrade')}

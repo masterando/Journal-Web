@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { Check, ChevronLeft, ChevronRight, ImagePlus, Plus, X } from 'lucide-react';
 import {
   JournalDataV9,
@@ -13,12 +14,16 @@ import {
   calculateTradePnlFromExit,
   estimateAutoFeeDollar,
   getAccountBalance,
+  getRecommendedPairs,
   parseTags,
   serializeTags,
 } from '../utils/calculations';
 import { formatMoney, toDateTimeLocalInput } from '../utils/format';
 import { formatRuleCheckLabel } from '../utils/i18n';
 import { uid } from '../utils/storage';
+import { obsidianSpring } from './MotionPrimitives';
+import { ObsidianDatePicker } from './ObsidianDatePicker';
+import { PairLabel } from './PairLabel';
 import { TradeNumberBadge } from './TradeNumberBadge';
 
 interface TradeFormModalProps {
@@ -32,10 +37,11 @@ interface TradeFormModalProps {
   onSave: (trade: Trade, isEdit: boolean, newTagNames: string[]) => void;
 }
 
-const QUICK_PAIRS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'XRPUSDT', 'BNBUSDT', 'SUIUSDT'];
 const GRADES = ['A+', 'A', 'B', 'C', 'D', 'F'];
 const EMOTIONS_BEFORE = ['Calm', 'Focused', 'Confident', 'Patient', 'Anxious', 'Impatient', 'FOMO'];
 const EMOTIONS_AFTER = ['Disciplined', 'Satisfied', 'Neutral', 'Relieved', 'Frustrated', 'Regret'];
+const STEALTH_INPUT =
+  'rounded-[14px] bg-[#111115] border border-white/[0.07] text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors';
 
 function compressImageToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -73,11 +79,30 @@ export function TradeFormModal({
 }: TradeFormModalProps) {
   const isEdit = Boolean(editingTrade);
   const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [stepDirection, setStepDirection] = useState<1 | -1>(1);
+
+  const navigateStep = (next: 1 | 2 | 3, clearError = true) => {
+    if (clearError) setErrorMsg('');
+    if (next !== step) {
+      setStepDirection(next > step ? 1 : -1);
+      setStep(next);
+    }
+  };
 
   const defaultAccId = editingTrade?.accountId ?? data.accounts[0]?.id ?? 'acc_main';
 
+  const recommendedPairs = useMemo(
+    () => getRecommendedPairs(data.trades, marketType),
+    [data.trades, marketType]
+  );
+
   const [accountId, setAccountId] = useState(defaultAccId);
-  const [pair, setPair] = useState(editingTrade?.pair ?? 'BTCUSDT');
+  const [pair, setPair] = useState(
+    () =>
+      editingTrade?.pair ??
+      recommendedPairs[0] ??
+      (marketType === 'FUTURE' ? 'BTCUSDT.P' : 'BTCUSDT')
+  );
   const [side, setSide] = useState<TradeSide>(editingTrade?.side ?? 'LONG');
   const [leverage, setLeverage] = useState(
     String(editingTrade?.leverage ?? (marketType === 'SPOT' ? 1 : 20))
@@ -181,6 +206,17 @@ export function TradeFormModal({
     });
   }, [status, exitNum, entryNum, accountBalance, riskNum, slNum, side, levNum, feeDollar, fundingDollar]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const toggleTag = (tagName: string) => {
@@ -257,17 +293,17 @@ export function TradeFormModal({
   const handleSubmit = () => {
     if (!pair.trim()) {
       setErrorMsg('Asset pair is required.');
-      setStep(1);
+      navigateStep(1, false);
       return;
     }
     if (!entryNum || entryNum <= 0) {
       setErrorMsg('Valid entry price is required.');
-      setStep(1);
+      navigateStep(1, false);
       return;
     }
     if (status !== 'RUN' && (!exitNum || exitNum <= 0)) {
       setErrorMsg('Exit price is required when closing a trade.');
-      setStep(3);
+      navigateStep(3, false);
       return;
     }
 
@@ -326,57 +362,53 @@ export function TradeFormModal({
   );
 
   return (
-    <div
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.16 }}
+      onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-md p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-[420px] max-h-[92vh] flex flex-col rounded-3xl bg-[#1A1A20] border border-[#2A2A32] shadow-2xl shadow-black/60 overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.07]">
-          <div>
-            <h2 className="text-base font-semibold text-[#F4F4F5] flex items-center gap-2">
-              {isEdit && editingTrade ? (
-                <>
-                  <span>Edit Trade</span>
-                  <TradeNumberBadge number={editingTrade.tradeNumber} size="sm" />
-                </>
-              ) : (
-                `Log ${marketType === 'FUTURE' ? 'Future' : 'Spot'} Trade`
-              )}
-            </h2>
-            <p className="text-xs text-zinc-400 mt-0.5">
-              Step {step} of 3 · {step === 1 ? 'Setup & Risk' : step === 2 ? 'Plan & Chart' : 'Outcome'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-xl bg-[#22222A] text-zinc-400 hover:text-white cursor-pointer"
-            aria-label="Close modal"
-          >
-            <X className="h-4 w-4" />
-          </button>
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 8 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.97, y: 6 }}
+        transition={obsidianSpring}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[420px] max-h-[92vh] flex flex-col rounded-3xl bg-[#0B0B0E] border border-white/[0.08] shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden"
+      >
+        {/* Minimal Header */}
+        <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.06]">
+          <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#F4F4F5] flex items-center gap-2">
+            {isEdit && editingTrade ? (
+              <>
+                <span>Edit Trade</span>
+                <TradeNumberBadge number={editingTrade.tradeNumber} size="sm" />
+              </>
+            ) : (
+              `Log ${marketType === 'FUTURE' ? 'Future' : 'Spot'} Trade`
+            )}
+          </h2>
         </div>
 
         {/* 3-Step Switcher */}
         <div className="grid grid-cols-3 gap-1.5 px-4 pt-3.5">
           {[
-            { num: 1 as const, label: '1. Setup & Risk' },
-            { num: 2 as const, label: '2. Plan & Chart' },
-            { num: 3 as const, label: '3. Outcome' },
+            { num: 1 as const, label: 'Setup & Risk' },
+            { num: 2 as const, label: 'Plan & Chart' },
+            { num: 3 as const, label: 'Outcome' },
           ].map((item) => (
             <button
               key={item.num}
               type="button"
-              onClick={() => {
-                setErrorMsg('');
-                setStep(item.num);
-              }}
-              className={`py-2 px-1.5 rounded-xl text-[11px] font-medium transition-colors whitespace-nowrap truncate cursor-pointer ${
+              onClick={() => navigateStep(item.num)}
+              className={`py-2 px-1.5 rounded-xl text-[11px] font-medium border transition-colors whitespace-nowrap truncate cursor-pointer ${
                 step === item.num
-                  ? 'bg-[#F4F4F5] text-[#09090B]'
-                  : 'bg-[#22222A] text-zinc-400 hover:text-zinc-200'
+                  ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
+                  : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
               }`}
             >
               {item.label}
@@ -385,13 +417,27 @@ export function TradeFormModal({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto obsidian-scroll px-4 py-4 space-y-3.5">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden obsidian-scroll px-4 py-4 space-y-3.5">
           {errorMsg && (
             <div className="rounded-2xl bg-rose-500/10 border border-rose-500/25 px-4 py-2.5 text-xs text-rose-400">
               {errorMsg}
             </div>
           )}
 
+          <AnimatePresence mode="wait" initial={false} custom={stepDirection}>
+            <motion.div
+              key={`trade-form-step-${step}`}
+              custom={stepDirection}
+              variants={{
+                enter: (dir: number) => ({ opacity: 0, x: dir * 16 }),
+                center: { opacity: 1, x: 0 },
+                exit: (dir: number) => ({ opacity: 0, x: dir * -16 }),
+              }}
+              initial="enter"
+              animate="center"
+              exit="exit"
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+            >
           {step === 1 && (
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
@@ -400,10 +446,10 @@ export function TradeFormModal({
                   <select
                     value={accountId}
                     onChange={(e) => setAccountId(e.target.value)}
-                    className="obsidian-input w-full px-3.5 py-2.5 text-sm"
+                    className={`${STEALTH_INPUT} w-full px-3.5 py-2.5 text-sm [color-scheme:dark]`}
                   >
                     {data.accounts.map((acc) => (
-                      <option key={acc.id} value={acc.id} className="bg-[#141417]">
+                      <option key={acc.id} value={acc.id} className="bg-[#0B0B0E]">
                         {acc.name}
                       </option>
                     ))}
@@ -415,13 +461,13 @@ export function TradeFormModal({
                   <select
                     value={strategy}
                     onChange={(e) => setStrategy(e.target.value)}
-                    className="obsidian-input w-full px-3.5 py-2.5 text-sm"
+                    className={`${STEALTH_INPUT} w-full px-3.5 py-2.5 text-sm [color-scheme:dark]`}
                   >
-                    <option value="" className="bg-[#141417]">
+                    <option value="" className="bg-[#0B0B0E]">
                       Select Strategy
                     </option>
                     {data.strategies.map((s) => (
-                      <option key={s.id} value={s.name} className="bg-[#141417]">
+                      <option key={s.id} value={s.name} className="bg-[#0B0B0E]">
                         {s.name}
                       </option>
                     ))}
@@ -437,19 +483,19 @@ export function TradeFormModal({
                     type="text"
                     value={pair}
                     onChange={(e) => setPair(e.target.value.toUpperCase())}
-                    placeholder="BTCUSDT"
-                    className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm uppercase"
+                    placeholder={marketType === 'FUTURE' ? 'BTCUSDT.P' : 'BTCUSDT'}
+                    className={`${STEALTH_INPUT} font-num w-full px-3.5 py-2.5 text-sm uppercase`}
                   />
                 </div>
                 {marketType === 'FUTURE' && (
                   <div>
                     <label className="block text-xs text-zinc-400 mb-1.5">Direction</label>
-                    <div className="inline-flex rounded-xl bg-[#1D1D22] p-1 h-[42px] items-center">
+                    <div className="inline-flex rounded-xl bg-[#111115] border border-white/[0.07] p-1 h-[42px] items-center">
                       <button
                         type="button"
                         onClick={() => setSide('LONG')}
                         className={`px-3.5 h-full rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          side === 'LONG' ? 'bg-emerald-500/20 text-emerald-400' : 'text-zinc-400'
+                          side === 'LONG' ? 'bg-emerald-500/20 text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
                         LONG
@@ -458,7 +504,7 @@ export function TradeFormModal({
                         type="button"
                         onClick={() => setSide('SHORT')}
                         className={`px-3.5 h-full rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                          side === 'SHORT' ? 'bg-rose-500/20 text-rose-400' : 'text-zinc-400'
+                          side === 'SHORT' ? 'bg-rose-500/20 text-rose-400' : 'text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
                         SHORT
@@ -468,20 +514,20 @@ export function TradeFormModal({
                 )}
               </div>
 
-              {/* Quick Pair Chips */}
-              <div className="flex flex-wrap gap-1.5">
-                {QUICK_PAIRS.map((p) => (
+              {/* 3 Dynamic Recommended Pair Chips */}
+              <div className="grid grid-cols-3 gap-1.5">
+                {recommendedPairs.map((p) => (
                   <button
                     key={p}
                     type="button"
                     onClick={() => setPair(p)}
-                    className={`px-2.5 py-1 rounded-lg font-num text-[11px] font-medium transition-colors cursor-pointer ${
-                      pair === p
-                        ? 'bg-[#F4F4F5] text-[#09090B]'
-                        : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                    className={`px-2.5 py-1.5 rounded-lg font-num text-[11px] font-medium text-center truncate border transition-colors cursor-pointer ${
+                      pair.trim().toUpperCase() === p
+                        ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
+                        : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
                     }`}
                   >
-                    {p}
+                    <PairLabel pair={p} />
                   </button>
                 ))}
               </div>
@@ -496,7 +542,7 @@ export function TradeFormModal({
                     value={entryPrice}
                     onChange={(e) => setEntryPrice(e.target.value)}
                     placeholder="0.00"
-                    className="obsidian-input font-num w-full px-2.5 py-2 text-xs"
+                    className={`${STEALTH_INPUT} font-num w-full px-2.5 py-2 text-xs`}
                   />
                 </div>
                 <div>
@@ -507,7 +553,7 @@ export function TradeFormModal({
                     value={stopLossPrice}
                     onChange={(e) => setStopLossPrice(e.target.value)}
                     placeholder="0.00"
-                    className="obsidian-input font-num w-full px-2.5 py-2 text-xs"
+                    className={`${STEALTH_INPUT} font-num w-full px-2.5 py-2 text-xs`}
                   />
                 </div>
                 <div>
@@ -518,7 +564,7 @@ export function TradeFormModal({
                     value={takeProfitPrice}
                     onChange={(e) => setTakeProfitPrice(e.target.value)}
                     placeholder="0.00"
-                    className="obsidian-input font-num w-full px-2.5 py-2 text-xs"
+                    className={`${STEALTH_INPUT} font-num w-full px-2.5 py-2 text-xs`}
                   />
                 </div>
               </div>
@@ -531,7 +577,7 @@ export function TradeFormModal({
                     step="0.1"
                     value={riskPercent}
                     onChange={(e) => setRiskPercent(e.target.value)}
-                    className="obsidian-input font-num w-full px-3 py-2 text-sm"
+                    className={`${STEALTH_INPUT} font-num w-full px-3 py-2 text-sm`}
                   />
                 </div>
                 {marketType === 'FUTURE' && (
@@ -542,7 +588,7 @@ export function TradeFormModal({
                       step="1"
                       value={leverage}
                       onChange={(e) => setLeverage(e.target.value)}
-                      className="obsidian-input font-num w-full px-3 py-2 text-sm"
+                      className={`${STEALTH_INPUT} font-num w-full px-3 py-2 text-sm`}
                     />
                   </div>
                 )}
@@ -550,16 +596,20 @@ export function TradeFormModal({
 
               <div>
                 <label className="block text-xs text-zinc-400 mb-1.5">Open Time</label>
-                <input
-                  type="datetime-local"
+                <ObsidianDatePicker
+                  includeTime
+                  fullWidth
+                  variant="modal"
                   value={openTimeStr}
-                  onChange={(e) => setOpenTimeStr(e.target.value)}
-                  className="obsidian-input font-num w-full px-3 py-2 text-xs"
+                  onChange={setOpenTimeStr}
+                  placeholder="Select open time"
+                  ariaLabel="Open Time"
+                  triggerClassName="rounded-[14px] px-3 py-2"
                 />
               </div>
 
               {/* Live Risk Summary */}
-              <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[#111116] border border-white/[0.06] p-3">
+              <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[#09090B] border border-white/[0.06] p-3">
                 <div>
                   <div className="text-[11px] text-zinc-500">Position Size</div>
                   <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
@@ -593,14 +643,14 @@ export function TradeFormModal({
                       rc === 'FULL'
                         ? active
                           ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                          : 'bg-[#1D1D22] text-zinc-400 border-transparent'
+                          : 'bg-[#111115] text-zinc-400 border-white/[0.07] hover:text-zinc-200'
                         : rc === 'PARTIAL'
                         ? active
                           ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
-                          : 'bg-[#1D1D22] text-zinc-400 border-transparent'
+                          : 'bg-[#111115] text-zinc-400 border-white/[0.07] hover:text-zinc-200'
                         : active
                         ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
-                        : 'bg-[#1D1D22] text-zinc-400 border-transparent';
+                        : 'bg-[#111115] text-zinc-400 border-white/[0.07] hover:text-zinc-200';
                     return (
                       <button
                         key={rc}
@@ -626,10 +676,10 @@ export function TradeFormModal({
                         key={tg}
                         type="button"
                         onClick={() => toggleTag(tg)}
-                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
                           active
-                            ? 'bg-[#F4F4F5] text-[#09090B]'
-                            : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                            ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
+                            : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
                         }`}
                       >
                         {active && <Check className="h-3 w-3" />}
@@ -645,12 +695,12 @@ export function TradeFormModal({
                     onChange={(e) => setCustomTagInput(e.target.value)}
                     onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddCustomTag())}
                     placeholder="Add custom tag..."
-                    className="obsidian-input flex-1 px-3.5 py-2 text-xs"
+                    className={`${STEALTH_INPUT} flex-1 px-3.5 py-2 text-xs`}
                   />
                   <button
                     type="button"
                     onClick={handleAddCustomTag}
-                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#1D1D22] text-xs font-medium text-[#F4F4F5] hover:bg-[#27272E] cursor-pointer"
+                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#111115] border border-white/[0.07] text-xs font-medium text-[#F4F4F5] hover:bg-[#17171D] transition-colors cursor-pointer"
                   >
                     <Plus className="h-3.5 w-3.5" /> Add
                   </button>
@@ -665,10 +715,10 @@ export function TradeFormModal({
                       key={emo}
                       type="button"
                       onClick={() => setEmotionBefore(emo)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                         emotionBefore === emo
-                          ? 'bg-[#F4F4F5] text-[#09090B]'
-                          : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                          ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
+                          : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
                       }`}
                     >
                       {emo}
@@ -684,7 +734,7 @@ export function TradeFormModal({
                   value={reasonBefore}
                   onChange={(e) => setReasonBefore(e.target.value)}
                   placeholder="Confluence, HTF structure, entry trigger..."
-                  className="obsidian-input w-full px-3.5 py-2.5 text-sm resize-none"
+                  className={`${STEALTH_INPUT} w-full px-3.5 py-2.5 text-sm resize-none`}
                 />
               </div>
 
@@ -696,12 +746,12 @@ export function TradeFormModal({
                     value={chartLink}
                     onChange={(e) => setChartLink(e.target.value)}
                     placeholder="https://www.tradingview.com/x/..."
-                    className="obsidian-input w-full px-3.5 py-2.5 text-xs"
+                    className={`${STEALTH_INPUT} w-full px-3.5 py-2.5 text-xs`}
                   />
                 </div>
                 <div>
                   <label className="block text-xs text-zinc-400 mb-1.5">Before Chart Screenshot</label>
-                  <label className="flex items-center justify-center gap-2 h-[38px] px-3.5 rounded-[14px] bg-[#1D1D22] text-xs text-zinc-300 hover:bg-[#26262D] cursor-pointer">
+                  <label className="flex items-center justify-center gap-2 h-[38px] px-3.5 rounded-[14px] bg-[#111115] border border-white/[0.07] text-xs text-zinc-300 hover:bg-[#17171D] transition-colors cursor-pointer">
                     <ImagePlus className="h-3.5 w-3.5" />
                     {screenshotPath ? 'Replace Image' : 'Upload Before Chart'}
                     <input
@@ -745,16 +795,16 @@ export function TradeFormModal({
                         key={st}
                         type="button"
                         onClick={() => handleStatusChange(st)}
-                        className={`py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                        className={`py-2.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
                           active
                             ? st === 'TP'
-                              ? 'bg-emerald-500/20 text-emerald-400'
+                              ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/35'
                               : st === 'SL'
-                              ? 'bg-rose-500/20 text-rose-400'
+                              ? 'bg-rose-500/20 text-rose-400 border-rose-500/35'
                               : st === 'RUN'
-                              ? 'bg-amber-500/20 text-amber-400'
-                              : 'bg-[#F4F4F5] text-[#09090B]'
-                            : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                              ? 'bg-amber-500/20 text-amber-400 border-amber-500/35'
+                              : 'bg-[#F4F4F5] text-[#09090B] border-transparent'
+                            : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
                         }`}
                       >
                         {st}
@@ -775,16 +825,20 @@ export function TradeFormModal({
                         value={exitPrice}
                         onChange={(e) => setExitPrice(e.target.value)}
                         placeholder="0.00"
-                        className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                        className={`${STEALTH_INPUT} font-num w-full px-3.5 py-2.5 text-sm`}
                       />
                     </div>
                     <div>
                       <label className="block text-xs text-zinc-400 mb-1.5">Close Time</label>
-                      <input
-                        type="datetime-local"
+                      <ObsidianDatePicker
+                        includeTime
+                        fullWidth
+                        variant="modal"
                         value={closeTimeStr}
-                        onChange={(e) => setCloseTimeStr(e.target.value)}
-                        className="obsidian-input font-num w-full px-3.5 py-2.5 text-xs"
+                        onChange={setCloseTimeStr}
+                        placeholder="Select close time"
+                        ariaLabel="Close Time"
+                        triggerClassName="rounded-[14px] px-3.5 py-2.5"
                       />
                     </div>
                   </div>
@@ -815,7 +869,7 @@ export function TradeFormModal({
                         step="any"
                         value={feeDollar}
                         onChange={(e) => setFeeDollar(e.target.value)}
-                        className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                        className={`${STEALTH_INPUT} font-num w-full px-3.5 py-2.5 text-sm`}
                       />
                     </div>
                     <div>
@@ -825,7 +879,7 @@ export function TradeFormModal({
                         step="any"
                         value={fundingDollar}
                         onChange={(e) => setFundingDollar(e.target.value)}
-                        className="obsidian-input font-num w-full px-3.5 py-2.5 text-sm"
+                        className={`${STEALTH_INPUT} font-num w-full px-3.5 py-2.5 text-sm`}
                       />
                     </div>
                   </div>
@@ -874,10 +928,10 @@ export function TradeFormModal({
                       key={g}
                       type="button"
                       onClick={() => setGrade(grade === g ? '' : g)}
-                      className={`px-3.5 py-1.5 rounded-xl font-num text-xs font-semibold transition-colors cursor-pointer ${
+                      className={`px-3.5 py-1.5 rounded-xl font-num text-xs font-semibold border transition-colors cursor-pointer ${
                         grade === g
-                          ? 'bg-[#F4F4F5] text-[#09090B]'
-                          : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                          ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
+                          : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
                       }`}
                     >
                       {g}
@@ -894,10 +948,10 @@ export function TradeFormModal({
                       key={emo}
                       type="button"
                       onClick={() => setEmotionAfter(emotionAfter === emo ? '' : emo)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                         emotionAfter === emo
-                          ? 'bg-[#F4F4F5] text-[#09090B]'
-                          : 'bg-[#1D1D22] text-zinc-400 hover:text-zinc-200'
+                          ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
+                          : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
                       }`}
                     >
                       {emo}
@@ -913,13 +967,13 @@ export function TradeFormModal({
                   value={lessonLearned}
                   onChange={(e) => setLessonLearned(e.target.value)}
                   placeholder="Key takeaway for next execution..."
-                  className="obsidian-input w-full px-3.5 py-2.5 text-sm resize-none"
+                  className={`${STEALTH_INPUT} w-full px-3.5 py-2.5 text-sm resize-none`}
                 />
               </div>
 
               <div>
                 <label className="block text-xs text-zinc-400 mb-1.5">After Chart Screenshot</label>
-                <label className="flex items-center justify-center gap-2 h-[38px] px-3.5 rounded-[14px] bg-[#1D1D22] text-xs text-zinc-300 hover:bg-[#26262D] cursor-pointer">
+                <label className="flex items-center justify-center gap-2 h-[38px] px-3.5 rounded-[14px] bg-[#111115] border border-white/[0.07] text-xs text-zinc-300 hover:bg-[#17171D] transition-colors cursor-pointer">
                   <ImagePlus className="h-3.5 w-3.5" />
                   {afterScreenshotPath ? 'Replace After Image' : 'Upload After Chart'}
                   <input
@@ -949,14 +1003,16 @@ export function TradeFormModal({
               </div>
             </div>
           )}
+            </motion.div>
+          </AnimatePresence>
         </div>
 
         {/* Footer Controls */}
-        <div className="flex items-center justify-between gap-2.5 px-4 py-3.5 border-t border-white/[0.07]">
+        <div className="flex items-center justify-between gap-2.5 px-4 py-3.5 border-t border-white/[0.06]">
           <button
             type="button"
-            onClick={() => (step > 1 ? setStep((s) => (s - 1) as 1 | 2 | 3) : onClose())}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[#22222A] text-xs font-medium text-zinc-300 hover:text-white cursor-pointer"
+            onClick={() => (step > 1 ? navigateStep((step - 1) as 1 | 2 | 3) : onClose())}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[#111115] border border-white/[0.07] text-xs font-medium text-zinc-300 hover:text-white hover:bg-[#17171D] transition-colors cursor-pointer"
           >
             <ChevronLeft className="h-3.5 w-3.5" />
             {step === 1 ? 'Cancel' : 'Back'}
@@ -966,8 +1022,8 @@ export function TradeFormModal({
             {step < 3 && (
               <button
                 type="button"
-                onClick={() => setStep((s) => (s + 1) as 1 | 2 | 3)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[#22222A] text-xs font-semibold text-[#F4F4F5] hover:bg-[#2A2A34] cursor-pointer"
+                onClick={() => navigateStep((step + 1) as 1 | 2 | 3)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[#111115] border border-white/[0.07] text-xs font-semibold text-[#F4F4F5] hover:bg-[#17171D] transition-colors cursor-pointer"
               >
                 Next
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -976,13 +1032,13 @@ export function TradeFormModal({
             <button
               type="button"
               onClick={handleSubmit}
-              className="px-4 py-2 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white transition-colors cursor-pointer"
+              className="tap-press px-4 py-2 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-xs font-semibold hover:bg-white cursor-pointer"
             >
               {isEdit ? 'Save Changes' : 'Save Trade'}
             </button>
           </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }

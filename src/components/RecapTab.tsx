@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -20,7 +20,10 @@ import {
 import { formatMoney, formatPercent, formatR, formatShortDate } from '../utils/format';
 import { formatRuleCheckLabel, t } from '../utils/i18n';
 import { AiCoachModal } from './AiCoachModal';
+import { EmptyStateCandles } from './EmptyStateCandles';
+import { AnimatedNumber, KpiSheenBar, obsidianSpring } from './MotionPrimitives';
 import { ObsidianSelect } from './ObsidianSelect';
+import { PairLabel, splitPairPrefix } from './PairLabel';
 import { TradeNumberBadge } from './TradeNumberBadge';
 
 interface RecapTabProps {
@@ -60,6 +63,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
   const [hoverMfeIdx, setHoverMfeIdx] = useState<number | null>(null);
   const [sessionCardMode, setSessionCardMode] = useState<'SESSION' | 'DAY'>('SESSION');
   const [focusedPair, setFocusedPair] = useState<string | null>(null);
+  const [hoveredPair, setHoveredPair] = useState<string | null>(null);
   const [psychMode, setPsychMode] = useState<'RULE' | 'EMOTION'>('RULE');
   const [aiCoachOpen, setAiCoachOpen] = useState(false);
 
@@ -812,8 +816,9 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
     return { totalCount, radius, circumference, slices };
   }, [analytics.pairs]);
 
+  const activePair = hoveredPair ?? focusedPair;
   const focusedSlice =
-    donutData.slices.find((s) => s.pair === focusedPair) ?? null;
+    donutData.slices.find((s) => s.pair === activePair) ?? null;
 
   // Calendar grid generation
   const calendarCells = useMemo(() => {
@@ -853,8 +858,8 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
 
   return (
     <div className="flex flex-col gap-4 lg:min-h-[calc(100vh-3rem)]">
-      {/* Single-Row Header: Overview | Analytics | Psychology + Filter */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      {/* Single-Row Header: Overview | Analytics | Psychology + Filter + Inline Filters */}
+      <div className="relative z-30 flex flex-wrap items-center gap-2 shrink-0">
         <div className="inline-flex rounded-full bg-[#22222A] border border-white/[0.08] p-1 overflow-x-auto obsidian-scroll">
           {(
             [
@@ -867,13 +872,21 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
               key={tab.id}
               type="button"
               onClick={() => setSubTab(tab.id)}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`relative px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 subTab === tab.id
-                  ? 'bg-[#F4F4F5] text-[#09090B]'
+                  ? 'text-[#09090B]'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              {tab.label}
+              {subTab === tab.id && (
+                <motion.div
+                  layoutId="recap-subtab-pill"
+                  layoutDependency={subTab}
+                  transition={obsidianSpring}
+                  className="absolute inset-0 rounded-full bg-[#F4F4F5]"
+                />
+              )}
+              <span className="relative z-10">{tab.label}</span>
             </button>
           ))}
         </div>
@@ -881,7 +894,8 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
         <button
           type="button"
           onClick={() => setShowFilters((v) => !v)}
-          className={`relative p-2.5 rounded-full border transition-colors shrink-0 cursor-pointer ${
+          aria-expanded={showFilters}
+          className={`tap-press relative p-2.5 rounded-full border transition-colors shrink-0 cursor-pointer ${
             showFilters || activeFilterCount > 0
               ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
               : 'bg-[#22222A] border-white/[0.08] text-zinc-300 hover:text-white'
@@ -895,79 +909,98 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             </span>
           )}
         </button>
+
+        {/* Inline Horizontal Borderless Filter Controls */}
+        <AnimatePresence initial={false}>
+          {showFilters && (
+            <motion.div
+              key="recap-inline-filters"
+              initial={{ opacity: 0, x: -10 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -10 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              className="flex flex-wrap items-center gap-2"
+            >
+              <ObsidianSelect
+                value={accountFilter}
+                onChange={setAccountFilter}
+                ariaLabel="Filter by account"
+                options={[
+                  { value: 'ALL', label: t(lang, 'allAccounts') },
+                  ...data.accounts.map((acc) => ({ value: acc.id, label: acc.name })),
+                ]}
+              />
+
+              <ObsidianSelect
+                value={marketFilter}
+                onChange={(v) => setMarketFilter(v as 'ALL' | 'FUTURE' | 'SPOT')}
+                ariaLabel="Filter by market"
+                options={[
+                  { value: 'ALL', label: 'All Markets' },
+                  { value: 'FUTURE', label: 'Future' },
+                  { value: 'SPOT', label: 'Spot' },
+                ]}
+              />
+
+              <ObsidianSelect
+                value={dateFilter}
+                onChange={(v) => setDateFilter(v as DateRangeFilter)}
+                ariaLabel="Filter by date range"
+                options={[
+                  { value: 'ALL', label: 'All Time' },
+                  { value: '7D', label: 'Last 7 Days' },
+                  { value: '30D', label: 'Last 30 Days' },
+                  { value: '90D', label: 'Last 90 Days' },
+                  { value: 'YTD', label: 'Year to Date' },
+                ]}
+              />
+
+              <ObsidianSelect
+                value={tagFilter}
+                onChange={setTagFilter}
+                ariaLabel="Filter by tag"
+                options={[
+                  { value: 'ALL', label: t(lang, 'allTags') },
+                  ...data.tradeTags.map((tg) => ({ value: tg.name, label: tg.name })),
+                ]}
+              />
+
+              {activeFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAccountFilter('ALL');
+                    setMarketFilter('ALL');
+                    setDateFilter('ALL');
+                    setTagFilter('ALL');
+                  }}
+                  className="tap-press px-2 py-1.5 rounded-xl text-xs font-medium text-zinc-400 hover:text-[#F4F4F5] hover:bg-[#22222A] transition-colors cursor-pointer"
+                >
+                  Reset
+                </button>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
-
-      {/* Expandable Account / Market / Date / Tags Filters */}
-      {showFilters && (
-        <motion.div
-          initial={{ opacity: 0, y: -6 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.2, ease: BENTO_EASE }}
-          className="relative z-30 rounded-2xl bg-[#1A1A20] border border-white/[0.11] p-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0"
-        >
-          <ObsidianSelect
-            fullWidth
-            value={accountFilter}
-            onChange={setAccountFilter}
-            ariaLabel="Filter by account"
-            options={[
-              { value: 'ALL', label: t(lang, 'allAccounts') },
-              ...data.accounts.map((acc) => ({ value: acc.id, label: acc.name })),
-            ]}
-          />
-
-          <ObsidianSelect
-            fullWidth
-            value={marketFilter}
-            onChange={(v) => setMarketFilter(v as 'ALL' | 'FUTURE' | 'SPOT')}
-            ariaLabel="Filter by market"
-            options={[
-              { value: 'ALL', label: 'All Markets' },
-              { value: 'FUTURE', label: 'Future' },
-              { value: 'SPOT', label: 'Spot' },
-            ]}
-          />
-
-          <ObsidianSelect
-            fullWidth
-            value={dateFilter}
-            onChange={(v) => setDateFilter(v as DateRangeFilter)}
-            ariaLabel="Filter by date range"
-            options={[
-              { value: 'ALL', label: 'All Time' },
-              { value: '7D', label: 'Last 7 Days' },
-              { value: '30D', label: 'Last 30 Days' },
-              { value: '90D', label: 'Last 90 Days' },
-              { value: 'YTD', label: 'Year to Date' },
-            ]}
-          />
-
-          <ObsidianSelect
-            fullWidth
-            value={tagFilter}
-            onChange={setTagFilter}
-            ariaLabel="Filter by tag"
-            options={[
-              { value: 'ALL', label: t(lang, 'allTags') },
-              ...data.tradeTags.map((tg) => ({ value: tg.name, label: tg.name })),
-            ]}
-          />
-        </motion.div>
-      )}
 
       {/* ==================== OVERVIEW ==================== */}
       {subTab === 'OVERVIEW' && (
         <div key="overview" className="flex flex-col gap-4 lg:flex-1">
-          {/* Row 1: Single 5-Column KPI Strip (Ending Balance + 4 Core KPIs) */}
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 shrink-0">
+          {/* Row 1: Unified 5-Column KPI Strip (Ending Balance + 4 Core KPIs) */}
+          <KpiSheenBar
+            {...bentoMotion(0.0)}
+            className="rounded-2xl bg-[#1A1A20] border border-white/[0.10] grid grid-cols-2 lg:grid-cols-5 lg:divide-x divide-white/[0.08] overflow-hidden shrink-0"
+          >
             {/* Ending Balance */}
-            <motion.div
-              {...bentoMotion(0.0)}
-              className="col-span-2 lg:col-span-1 rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-3.5"
-            >
+            <div className="col-span-2 lg:col-span-1 p-4 min-w-0 border-b border-white/[0.08] lg:border-b-0">
               <div className="text-xs text-zinc-400">{t(lang, 'endingBalance')}</div>
               <div className="font-num text-xl font-bold text-[#F4F4F5] tracking-tight mt-1 truncate">
-                {formatMoney(overview.endingBalance, currency, privacyMode)}
+                <AnimatedNumber
+                  value={overview.endingBalance}
+                  privacyMode={privacyMode}
+                  format={(v) => formatMoney(v, currency, privacyMode)}
+                />
               </div>
               <div className="flex items-center gap-1.5 font-num text-[11px] font-semibold mt-0.5">
                 <span
@@ -980,25 +1013,23 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                 <span className="text-zinc-600">·</span>
                 <span className="text-zinc-300">{formatR(overview.totalR)}</span>
               </div>
-            </motion.div>
+            </div>
 
             {/* Starting Balance */}
-            <motion.div
-              {...bentoMotion(0.03)}
-              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-3.5"
-            >
+            <div className="p-4 min-w-0 border-b border-r border-white/[0.08] lg:border-b-0 lg:border-r-0">
               <div className="text-xs text-zinc-400">{t(lang, 'startingBalance')}</div>
               <div className="font-num text-xl font-bold text-[#F4F4F5] mt-1 truncate">
-                {formatMoney(overview.startingBalance, currency, privacyMode)}
+                <AnimatedNumber
+                  value={overview.startingBalance}
+                  privacyMode={privacyMode}
+                  format={(v) => formatMoney(v, currency, privacyMode)}
+                />
               </div>
               <div className="font-num text-[11px] text-zinc-500 mt-0.5">Base capital</div>
-            </motion.div>
+            </div>
 
             {/* Total Gain/Loss */}
-            <motion.div
-              {...bentoMotion(0.06)}
-              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-3.5"
-            >
+            <div className="p-4 min-w-0 border-b border-white/[0.08] lg:border-b-0">
               <div className="text-xs text-zinc-400">{t(lang, 'totalGainLoss')}</div>
               <div
                 className={`font-num text-xl font-bold mt-1 truncate ${
@@ -1009,50 +1040,56 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                     : 'text-[#F4F4F5]'
                 }`}
               >
-                {formatMoney(overview.totalGainLoss, currency, privacyMode, { signed: true })}
+                <AnimatedNumber
+                  value={overview.totalGainLoss}
+                  privacyMode={privacyMode}
+                  format={(v) => formatMoney(v, currency, privacyMode, { signed: true })}
+                />
               </div>
               <div className="font-num text-[11px] text-zinc-500 mt-0.5">
                 Net {formatPercent(overview.netReturnPct)}
               </div>
-            </motion.div>
+            </div>
 
             {/* Win Rate */}
-            <motion.div
-              {...bentoMotion(0.09)}
-              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-3.5"
-            >
+            <div className="p-4 min-w-0 border-r border-white/[0.08] lg:border-r-0">
               <div className="text-xs text-zinc-400">{t(lang, 'winRate')}</div>
               <div className="font-num text-xl font-bold text-[#F4F4F5] mt-1">
-                {overview.winRate.toFixed(1)}%
+                <AnimatedNumber
+                  value={overview.winRate}
+                  format={(v) => `${v.toFixed(1)}%`}
+                />
               </div>
               <div className="font-num text-[11px] text-zinc-500 mt-0.5">
                 {overview.winCount}W / {overview.lossCount}L
               </div>
-            </motion.div>
+            </div>
 
             {/* Profit Factor */}
-            <motion.div
-              {...bentoMotion(0.12)}
-              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-3.5"
-            >
+            <div className="p-4 min-w-0">
               <div className="text-xs text-zinc-400">{t(lang, 'profitFactor')}</div>
               <div className="font-num text-xl font-bold text-[#F4F4F5] mt-1">
-                {overview.profitFactor === Infinity
-                  ? '∞'
-                  : overview.profitFactor.toFixed(2)}
+                {overview.profitFactor === Infinity ? (
+                  '∞'
+                ) : (
+                  <AnimatedNumber
+                    value={overview.profitFactor}
+                    format={(v) => v.toFixed(2)}
+                  />
+                )}
               </div>
               <div className="font-num text-[11px] text-zinc-500 mt-0.5">
                 {closedTrades.length} closed trades
               </div>
-            </motion.div>
-          </div>
+            </div>
+          </KpiSheenBar>
 
           {/* Row 2: Side-by-Side 12-Column Split (Account Balance Curve + Statistics) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch lg:flex-1">
             {/* Left (7 cols): Account Balance Curve / Drawdown Underwater Chart */}
             <motion.div
               {...bentoMotion(0.14)}
-              className="lg:col-span-7 rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col gap-2.5 lg:h-full"
+              className="lg:col-span-7 rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col gap-2.5 lg:h-full"
             >
               <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
                 <div className="flex items-center gap-2.5">
@@ -1069,26 +1106,42 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                       role="tab"
                       aria-selected={curveMode === 'RETURN_PCT'}
                       onClick={() => setCurveMode('RETURN_PCT')}
-                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`relative px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                         curveMode === 'RETURN_PCT'
-                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          ? 'text-[#09090B]'
                           : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      Return %
+                      {curveMode === 'RETURN_PCT' && (
+                        <motion.div
+                          layoutId="recap-curve-pill"
+                          layoutDependency={curveMode}
+                          transition={obsidianSpring}
+                          className="absolute inset-0 rounded-md bg-[#F4F4F5]"
+                        />
+                      )}
+                      <span className="relative z-10">Return</span>
                     </button>
                     <button
                       type="button"
                       role="tab"
                       aria-selected={curveMode === 'DRAWDOWN'}
                       onClick={() => setCurveMode('DRAWDOWN')}
-                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`relative px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                         curveMode === 'DRAWDOWN'
-                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          ? 'text-[#09090B]'
                           : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      Drawdown
+                      {curveMode === 'DRAWDOWN' && (
+                        <motion.div
+                          layoutId="recap-curve-pill"
+                          layoutDependency={curveMode}
+                          transition={obsidianSpring}
+                          className="absolute inset-0 rounded-md bg-[#F4F4F5]"
+                        />
+                      )}
+                      <span className="relative z-10">Drawdown</span>
                     </button>
                   </div>
                 </div>
@@ -1143,8 +1196,15 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                 )}
               </div>
 
-              <div className="relative flex-1 flex items-center rounded-2xl bg-[#111116] border border-white/[0.06] p-3 min-h-[260px] lg:min-h-[380px] overflow-x-auto obsidian-scroll">
-                {curveMode === 'RETURN_PCT' ? (
+              <div className="relative flex-1 flex items-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] p-3 min-h-[260px] lg:min-h-[380px] overflow-x-auto obsidian-scroll">
+                {closedTrades.length === 0 ? (
+                  <div className="w-full flex items-center justify-center py-8">
+                    <EmptyStateCandles
+                      title="No Closed Trades Found"
+                      subtitle="Try clearing filters or closing a trade to plot your curve."
+                    />
+                  </div>
+                ) : curveMode === 'RETURN_PCT' ? (
                   <>
                     <svg
                       viewBox={`0 0 ${returnPctSvg.w} ${returnPctSvg.h}`}
@@ -1215,21 +1275,30 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                       {/* Split Area Fill: Emerald above 0%, Rose below 0% */}
                       {returnPctSvg.areaD && (
                         <>
-                          <path
+                          <motion.path
+                            key={`return-pos-area-${returnPctSvg.coords.length}`}
                             d={returnPctSvg.areaD}
                             fill="url(#returnPosGrad)"
                             clipPath="url(#returnAboveZero)"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            transition={{ duration: 0.45, delay: 0.1, ease: 'easeOut' }}
                           />
-                          <path
+                          <motion.path
+                            key={`return-neg-area-${returnPctSvg.coords.length}`}
                             d={returnPctSvg.areaD}
                             fill="url(#returnNegGrad)"
                             clipPath="url(#returnBelowZero)"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            transition={{ duration: 0.45, delay: 0.1, ease: 'easeOut' }}
                           />
                         </>
                       )}
 
                       {/* Split Stroke Line: Emerald above 0%, Rose below 0% */}
-                      <path
+                      <motion.path
+                        key={`return-pos-line-${returnPctSvg.coords.length}`}
                         d={returnPctSvg.lineD}
                         fill="none"
                         stroke="#10B981"
@@ -1237,8 +1306,12 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         clipPath="url(#returnAboveZero)"
+                        initial={{ pathLength: 0 }}
+                        animate={{ pathLength: 1 }}
+                        transition={{ duration: 0.52, ease: 'easeOut' }}
                       />
-                      <path
+                      <motion.path
+                        key={`return-neg-line-${returnPctSvg.coords.length}`}
                         d={returnPctSvg.lineD}
                         fill="none"
                         stroke="#F43F5E"
@@ -1246,6 +1319,9 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         clipPath="url(#returnBelowZero)"
+                        initial={{ pathLength: 0 }}
+                        animate={{ pathLength: 1 }}
+                        transition={{ duration: 0.52, ease: 'easeOut' }}
                       />
 
                       {returnPctSvg.coords.map((pt, idx) => {
@@ -1267,7 +1343,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                               cy={pt.y}
                               r={hoverPointIdx === idx ? 5 : 3}
                               fill={isPos ? '#10B981' : '#F43F5E'}
-                              stroke="#111116"
+                              stroke="#0D0D11"
                               strokeWidth="2"
                             />
                             <rect
@@ -1299,7 +1375,9 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                               {pt.tradeNumber !== undefined && (
                                 <TradeNumberBadge number={pt.tradeNumber} size="xs" />
                               )}
-                              <span className="truncate max-w-[96px]">{pt.label}</span>
+                              <span className="truncate max-w-[96px]">
+                                {pt.tradeNumber !== undefined ? <PairLabel pair={pt.label} /> : pt.label}
+                              </span>
                             </span>
                             <span className="font-num shrink-0">{formatShortDate(pt.time)}</span>
                           </div>
@@ -1384,15 +1462,26 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                       ))}
 
                       {drawdownSvg.areaD && (
-                        <path d={drawdownSvg.areaD} fill="url(#drawdownGrad)" />
+                        <motion.path
+                          key={`dd-area-${drawdownSvg.coords.length}`}
+                          d={drawdownSvg.areaD}
+                          fill="url(#drawdownGrad)"
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          transition={{ duration: 0.45, delay: 0.1, ease: 'easeOut' }}
+                        />
                       )}
-                      <path
+                      <motion.path
+                        key={`dd-line-${drawdownSvg.coords.length}`}
                         d={drawdownSvg.lineD}
                         fill="none"
                         stroke="#F43F5E"
                         strokeWidth="2.5"
                         strokeLinecap="round"
                         strokeLinejoin="round"
+                        initial={{ pathLength: 0 }}
+                        animate={{ pathLength: 1 }}
+                        transition={{ duration: 0.52, ease: 'easeOut' }}
                       />
 
                       {drawdownSvg.coords.map((pt, idx) => (
@@ -1412,7 +1501,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                             cy={pt.y}
                             r={hoverPointIdx === idx ? 5 : 3}
                             fill="#F43F5E"
-                            stroke="#111116"
+                            stroke="#0D0D11"
                             strokeWidth="2"
                           />
                           <rect
@@ -1443,7 +1532,9 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                               {pt.tradeNumber !== undefined && (
                                 <TradeNumberBadge number={pt.tradeNumber} size="xs" />
                               )}
-                              <span className="truncate max-w-[96px]">{pt.label}</span>
+                              <span className="truncate max-w-[96px]">
+                                {pt.tradeNumber !== undefined ? <PairLabel pair={pt.label} /> : pt.label}
+                              </span>
                             </span>
                             <span className="font-num shrink-0">{formatShortDate(pt.time)}</span>
                           </div>
@@ -1485,7 +1576,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Right (5 cols): Visual 4-Block Statistics */}
             <motion.div
               {...bentoMotion(0.18)}
-              className="lg:col-span-5 rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col justify-between gap-3 lg:h-full"
+              className="lg:col-span-5 rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col justify-between gap-3 lg:h-full"
             >
               <h3 className="text-sm font-semibold text-[#F4F4F5]">{t(lang, 'statistics')}</h3>
 
@@ -1501,20 +1592,26 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                 </div>
                 <div className="h-2 w-full rounded-full bg-[#22222A] overflow-hidden flex">
                   {closedTrades.length > 0 && (
-                    <>
+                    <motion.div
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: 1 }}
+                      transition={{ duration: 0.48, delay: 0.12, ease: BENTO_EASE }}
+                      style={{ transformOrigin: 'left' }}
+                      className="flex h-full w-full"
+                    >
                       <div
-                        className="bg-emerald-500 h-full"
+                        className="bg-emerald-500 h-full transition-[width] duration-300 ease-out"
                         style={{ width: `${(overview.winCount / closedTrades.length) * 100}%` }}
                       />
                       <div
-                        className="bg-zinc-500 h-full"
+                        className="bg-zinc-500 h-full transition-[width] duration-300 ease-out"
                         style={{ width: `${(overview.bepCount / closedTrades.length) * 100}%` }}
                       />
                       <div
-                        className="bg-rose-500 h-full"
+                        className="bg-rose-500 h-full transition-[width] duration-300 ease-out"
                         style={{ width: `${(overview.lossCount / closedTrades.length) * 100}%` }}
                       />
-                    </>
+                    </motion.div>
                   )}
                 </div>
               </div>
@@ -1532,17 +1629,25 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                     </span>
                   </div>
                   <div className="h-1.5 w-full rounded-full bg-[#22222A] overflow-hidden flex">
-                    <div
-                      className="bg-emerald-500 h-full"
-                      style={{
-                        width: `${
-                          overview.avgWin + overview.avgLoss > 0
-                            ? (overview.avgWin / (overview.avgWin + overview.avgLoss)) * 100
-                            : 50
-                        }%`,
-                      }}
-                    />
-                    <div className="bg-rose-500 h-full flex-1" />
+                    <motion.div
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: 1 }}
+                      transition={{ duration: 0.48, delay: 0.18, ease: BENTO_EASE }}
+                      style={{ transformOrigin: 'left' }}
+                      className="flex h-full w-full"
+                    >
+                      <div
+                        className="bg-emerald-500 h-full transition-[width] duration-300 ease-out"
+                        style={{
+                          width: `${
+                            overview.avgWin + overview.avgLoss > 0
+                              ? (overview.avgWin / (overview.avgWin + overview.avgLoss)) * 100
+                              : 50
+                          }%`,
+                        }}
+                      />
+                      <div className="bg-rose-500 h-full flex-1" />
+                    </motion.div>
                   </div>
                 </div>
 
@@ -1557,26 +1662,34 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                     </span>
                   </div>
                   <div className="h-1.5 w-full rounded-full bg-[#22222A] overflow-hidden flex">
-                    <div
-                      className="bg-emerald-500 h-full"
-                      style={{
-                        width: `${
-                          overview.bestTrade + Math.abs(overview.worstTrade) > 0
-                            ? (overview.bestTrade /
-                                (overview.bestTrade + Math.abs(overview.worstTrade))) *
-                              100
-                            : 50
-                        }%`,
-                      }}
-                    />
-                    <div className="bg-rose-500 h-full flex-1" />
+                    <motion.div
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: 1 }}
+                      transition={{ duration: 0.48, delay: 0.24, ease: BENTO_EASE }}
+                      style={{ transformOrigin: 'left' }}
+                      className="flex h-full w-full"
+                    >
+                      <div
+                        className="bg-emerald-500 h-full transition-[width] duration-300 ease-out"
+                        style={{
+                          width: `${
+                            overview.bestTrade + Math.abs(overview.worstTrade) > 0
+                              ? (overview.bestTrade /
+                                  (overview.bestTrade + Math.abs(overview.worstTrade))) *
+                                100
+                              : 50
+                          }%`,
+                        }}
+                      />
+                      <div className="bg-rose-500 h-full flex-1" />
+                    </motion.div>
                   </div>
                 </div>
               </div>
 
               {/* Block 3: Long vs Short Mini-Tiles */}
               <div className="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-white/[0.06]">
-                <div className="rounded-xl bg-[#22222A] border border-white/[0.08] p-3">
+                <div className="rounded-xl bg-[#0D0D11] border border-white/[0.06] p-3">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-semibold text-emerald-400">LONG</span>
                     <span className="font-num text-[11px] text-zinc-400">
@@ -1592,7 +1705,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-[#22222A] border border-white/[0.08] p-3">
+                <div className="rounded-xl bg-[#0D0D11] border border-white/[0.06] p-3">
                   <div className="flex items-center justify-between gap-1">
                     <span className="text-[11px] font-semibold text-rose-400">SHORT</span>
                     <span className="font-num text-[11px] text-zinc-400">
@@ -1665,7 +1778,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Left (7 cols): Gain vs. Loss (Monthly) / R-Multiple Distribution / MFE */}
             <motion.div
               {...bentoMotion(0.0)}
-              className="lg:col-span-7 rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col gap-3"
+              className="lg:col-span-7 rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col gap-3"
             >
               <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
                 <div className="flex items-center gap-2.5">
@@ -1686,13 +1799,21 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         setHoverRBucketIdx(null);
                         setHoverMfeIdx(null);
                       }}
-                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`relative px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                         analyticsChartMode === 'MONTHLY'
-                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          ? 'text-[#09090B]'
                           : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      Monthly
+                      {analyticsChartMode === 'MONTHLY' && (
+                        <motion.div
+                          layoutId="recap-analytics-pill"
+                          layoutDependency={analyticsChartMode}
+                          transition={obsidianSpring}
+                          className="absolute inset-0 rounded-md bg-[#F4F4F5]"
+                        />
+                      )}
+                      <span className="relative z-10">Monthly</span>
                     </button>
                     <button
                       type="button"
@@ -1702,13 +1823,21 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         setAnalyticsChartMode('R_DIST');
                         setHoverMfeIdx(null);
                       }}
-                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`relative px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                         analyticsChartMode === 'R_DIST'
-                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          ? 'text-[#09090B]'
                           : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      R-Dist
+                      {analyticsChartMode === 'R_DIST' && (
+                        <motion.div
+                          layoutId="recap-analytics-pill"
+                          layoutDependency={analyticsChartMode}
+                          transition={obsidianSpring}
+                          className="absolute inset-0 rounded-md bg-[#F4F4F5]"
+                        />
+                      )}
+                      <span className="relative z-10">R-Dist</span>
                     </button>
                     <button
                       type="button"
@@ -1718,13 +1847,21 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         setAnalyticsChartMode('MFE');
                         setHoverRBucketIdx(null);
                       }}
-                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`relative px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                         analyticsChartMode === 'MFE'
-                          ? 'bg-[#F4F4F5] text-[#09090B]'
+                          ? 'text-[#09090B]'
                           : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      MFE
+                      {analyticsChartMode === 'MFE' && (
+                        <motion.div
+                          layoutId="recap-analytics-pill"
+                          layoutDependency={analyticsChartMode}
+                          transition={obsidianSpring}
+                          className="absolute inset-0 rounded-md bg-[#F4F4F5]"
+                        />
+                      )}
+                      <span className="relative z-10">MFE</span>
                     </button>
                   </div>
                 </div>
@@ -1774,30 +1911,54 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
 
               {analyticsChartMode === 'MONTHLY' ? (
                 analytics.monthlyBars.length === 0 ? (
-                  <div className="flex-1 min-h-[210px] lg:h-full flex items-center justify-center rounded-2xl bg-[#111116] border border-white/[0.06]">
-                    <p className="text-xs text-zinc-500">No closed trades in range.</p>
+                  <div className="flex-1 min-h-[210px] lg:h-full flex items-center justify-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] px-6">
+                    <EmptyStateCandles
+                      compact
+                      title="No Monthly Data Found"
+                      subtitle="Try clearing filters or broadening the date range."
+                    />
                   </div>
                 ) : (
-                  <div className="flex-1 flex items-end justify-around gap-3 h-[210px] lg:h-full lg:min-h-[210px] pt-5 px-3 rounded-2xl bg-[#111116] border border-white/[0.06] overflow-x-auto obsidian-scroll">
+                  <div className="flex-1 flex items-end justify-around gap-3 h-[210px] lg:h-full lg:min-h-[210px] pt-5 px-3 rounded-2xl bg-[#0D0D11] border border-white/[0.06] overflow-x-auto obsidian-scroll">
                     {(() => {
                       const maxVal = Math.max(
                         1,
                         ...analytics.monthlyBars.flatMap((m) => [m.gain, m.loss])
                       );
-                      return analytics.monthlyBars.map((m) => (
+                      return analytics.monthlyBars.map((m, idx) => (
                         <div
                           key={m.label}
                           className="flex flex-col items-center gap-2 flex-1 max-w-[76px] h-full justify-end pb-2.5"
                         >
                           <div className="flex items-end gap-1.5 flex-1 w-full justify-center">
-                            <div
-                              className="w-4 rounded-t-md bg-emerald-500/90 transition-all"
-                              style={{ height: `${Math.max(4, (m.gain / maxVal) * 100)}%` }}
+                            <motion.div
+                              initial={{ scaleY: 0, opacity: 0.4 }}
+                              animate={{ scaleY: 1, opacity: 1 }}
+                              transition={{
+                                delay: Math.min(idx * 0.025, 0.25),
+                                duration: 0.35,
+                                ease: 'easeOut',
+                              }}
+                              className="w-4 rounded-t-md bg-emerald-500/90"
+                              style={{
+                                height: `${Math.max(4, (m.gain / maxVal) * 100)}%`,
+                                transformOrigin: 'bottom',
+                              }}
                               title={`Gain: ${formatMoney(m.gain, currency, privacyMode)}`}
                             />
-                            <div
-                              className="w-4 rounded-t-md bg-rose-500/90 transition-all"
-                              style={{ height: `${Math.max(4, (m.loss / maxVal) * 100)}%` }}
+                            <motion.div
+                              initial={{ scaleY: 0, opacity: 0.4 }}
+                              animate={{ scaleY: 1, opacity: 1 }}
+                              transition={{
+                                delay: Math.min(idx * 0.025 + 0.02, 0.27),
+                                duration: 0.35,
+                                ease: 'easeOut',
+                              }}
+                              className="w-4 rounded-t-md bg-rose-500/90"
+                              style={{
+                                height: `${Math.max(4, (m.loss / maxVal) * 100)}%`,
+                                transformOrigin: 'bottom',
+                              }}
                               title={`Loss: -${formatMoney(m.loss, currency, privacyMode)}`}
                             />
                           </div>
@@ -1811,12 +1972,16 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                 )
               ) : analyticsChartMode === 'R_DIST' ? (
                 rDistribution.totalClosed === 0 ? (
-                  <div className="flex-1 min-h-[210px] lg:h-full flex items-center justify-center rounded-2xl bg-[#111116] border border-white/[0.06]">
-                    <p className="text-xs text-zinc-500">No closed trades in range.</p>
+                  <div className="flex-1 min-h-[210px] lg:h-full flex items-center justify-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] px-6">
+                    <EmptyStateCandles
+                      compact
+                      title="No R-Multiple Data Found"
+                      subtitle="Try clearing filters or broadening the date range."
+                    />
                   </div>
                 ) : (
                   <div
-                    className="relative flex-1 flex items-end justify-around gap-2 sm:gap-3 h-[210px] lg:h-full lg:min-h-[210px] pt-7 pb-2.5 px-3 sm:px-5 rounded-2xl bg-[#111116] border border-white/[0.06] overflow-x-auto obsidian-scroll"
+                    className="relative flex-1 flex items-end justify-around gap-2 sm:gap-3 h-[210px] lg:h-full lg:min-h-[210px] pt-7 pb-2.5 px-3 sm:px-5 rounded-2xl bg-[#0D0D11] border border-white/[0.06] overflow-x-auto obsidian-scroll"
                     onMouseLeave={() => setHoverRBucketIdx(null)}
                   >
                     {/* Subtle horizontal reference gridlines */}
@@ -1853,13 +2018,32 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                             >
                               {bucket.count > 0 ? bucket.count : '0'}
                             </span>
-                            <div
-                              className="w-full max-w-[44px] rounded-t-[6px] transition-all duration-200"
+                            <motion.div
+                              initial={{ scaleY: 0, opacity: 0.4 }}
+                              animate={{
+                                scaleY: 1,
+                                opacity:
+                                  bucket.count === 0
+                                    ? 0.2
+                                    : isDimmed
+                                    ? 0.45
+                                    : isHovered
+                                    ? 1
+                                    : 0.9,
+                              }}
+                              transition={{
+                                scaleY: {
+                                  delay: Math.min(idx * 0.025, 0.25),
+                                  duration: 0.35,
+                                  ease: 'easeOut',
+                                },
+                                opacity: { duration: 0.18, ease: 'easeOut' },
+                              }}
+                              className="w-full max-w-[44px] rounded-t-[6px]"
                               style={{
                                 backgroundColor: bucket.color,
                                 height: bucket.count > 0 ? `${barHeightPct}%` : '2px',
-                                opacity:
-                                  bucket.count === 0 ? 0.2 : isDimmed ? 0.45 : isHovered ? 1 : 0.9,
+                                transformOrigin: 'bottom',
                               }}
                             />
                           </div>
@@ -1918,14 +2102,16 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                   </div>
                 )
               ) : mfeEfficiency.items.length === 0 ? (
-                <div className="flex-1 min-h-[210px] lg:h-full flex items-center justify-center rounded-2xl bg-[#111116] border border-white/[0.06] px-6 text-center">
-                  <p className="text-xs text-zinc-500 max-w-xs">
-                    Log MTM updates on open trades to compare Peak MFE vs. Final PnL.
-                  </p>
+                <div className="flex-1 min-h-[210px] lg:h-full flex items-center justify-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] px-6">
+                  <EmptyStateCandles
+                    compact
+                    title="No MFE Data Found"
+                    subtitle="Log MTM updates on open trades to compare Peak MFE vs. Final PnL."
+                  />
                 </div>
               ) : (
                 <div
-                  className="relative flex-1 flex flex-col h-[210px] lg:h-full lg:min-h-[210px] pt-3 pb-2 px-3 rounded-2xl bg-[#111116] border border-white/[0.06] overflow-x-auto obsidian-scroll"
+                  className="relative flex-1 flex flex-col h-[210px] lg:h-full lg:min-h-[210px] pt-3 pb-2 px-3 rounded-2xl bg-[#0D0D11] border border-white/[0.06] overflow-x-auto obsidian-scroll"
                   onMouseLeave={() => setHoverMfeIdx(null)}
                 >
                   {/* Compact inline legend */}
@@ -2062,7 +2248,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                               )}
 
                               {/* Bar 1: Peak MFE */}
-                              <rect
+                              <motion.rect
                                 x={x1}
                                 y={mfeTopY}
                                 width={barW}
@@ -2071,16 +2257,35 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                                 fill="rgba(16, 185, 129, 0.30)"
                                 stroke="#10B981"
                                 strokeWidth="1.25"
+                                initial={{ scaleY: 0, opacity: 0.4 }}
+                                animate={{ scaleY: 1, opacity: 1 }}
+                                transition={{
+                                  delay: Math.min(idx * 0.025, 0.25),
+                                  duration: 0.35,
+                                  ease: 'easeOut',
+                                }}
+                                style={{ transformBox: 'fill-box', transformOrigin: 'bottom' }}
                               />
 
                               {/* Bar 2: Final PnL */}
-                              <rect
+                              <motion.rect
                                 x={x2}
                                 y={finalY}
                                 width={barW}
                                 height={finalH}
                                 rx="3"
                                 fill={finalColor}
+                                initial={{ scaleY: 0, opacity: 0.4 }}
+                                animate={{ scaleY: 1, opacity: 1 }}
+                                transition={{
+                                  delay: Math.min(idx * 0.025 + 0.02, 0.27),
+                                  duration: 0.35,
+                                  ease: 'easeOut',
+                                }}
+                                style={{
+                                  transformBox: 'fill-box',
+                                  transformOrigin: finalIsNeg ? 'top' : 'bottom',
+                                }}
                               />
 
                               {/* X-axis trade label with hollow SVG capsule */}
@@ -2138,7 +2343,18 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                                         fontWeight={isHovered ? 600 : 400}
                                         className="font-num"
                                       >
-                                        {it.pairLabel}
+                                        {(() => {
+                                          const { prefix, rest } = splitPairPrefix(it.pairLabel);
+                                          if (!prefix) return it.pairLabel;
+                                          return (
+                                            <>
+                                              <tspan fontSize="7" fillOpacity="0.45" fontWeight={500}>
+                                                {prefix}
+                                              </tspan>
+                                              <tspan dx="1">{rest}</tspan>
+                                            </>
+                                          );
+                                        })()}
                                       </text>
                                     )}
                                   </g>
@@ -2179,7 +2395,9 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                       >
                         <div className="flex items-center gap-1.5 text-xs font-semibold text-[#F4F4F5] min-w-0">
                           <TradeNumberBadge number={it.tradeNumber} size="xs" />
-                          <span className="font-num truncate">{it.pairLabel}</span>
+                          <span className="font-num truncate">
+                            <PairLabel pair={it.pairLabel} />
+                          </span>
                         </div>
                         <div className="mt-1 space-y-0.5 font-num text-[11px]">
                           <div className="flex items-center justify-between gap-3">
@@ -2225,7 +2443,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Right (5 cols): Interactive Pair Breakdown Donut */}
             <motion.div
               {...bentoMotion(0.05)}
-              className="lg:col-span-5 rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col gap-3"
+              className="lg:col-span-5 rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col gap-3"
             >
               <div className="flex items-center justify-between shrink-0">
                 <h3 className="text-sm font-semibold text-[#F4F4F5]">{t(lang, 'pairBreakdown')}</h3>
@@ -2233,16 +2451,24 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
               </div>
 
               {donutData.slices.length === 0 ? (
-                <div className="flex-1 min-h-[210px] flex items-center justify-center">
-                  <p className="text-xs text-zinc-500">No pair data yet.</p>
+                <div className="flex-1 min-h-[210px] flex items-center justify-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] px-4">
+                  <EmptyStateCandles
+                    compact
+                    title="No Pair Data Found"
+                    subtitle="Try clearing filters or closing a trade."
+                  />
                 </div>
               ) : (
                 <div className="flex-1 grid grid-cols-1 sm:grid-cols-[auto_1fr] gap-4 items-center">
                   <div className="relative mx-auto w-40 h-40 flex items-center justify-center shrink-0">
-                    <svg viewBox="0 0 160 160" className="w-full h-full -rotate-90">
+                    <svg
+                      viewBox="0 0 160 160"
+                      className="w-full h-full -rotate-90 overflow-visible"
+                      onMouseLeave={() => setHoveredPair(null)}
+                    >
                       {donutData.slices.map((sl) => {
-                        const isFocused = focusedPair === sl.pair;
-                        const isDimmed = focusedPair !== null && !isFocused;
+                        const isActive = activePair === sl.pair;
+                        const isDimmed = activePair !== null && !isActive;
                         return (
                           <circle
                             key={sl.pair}
@@ -2251,11 +2477,21 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                             r={donutData.radius}
                             fill="transparent"
                             stroke={sl.color}
-                            strokeWidth={isFocused ? 20 : 16}
+                            strokeWidth={isActive ? 19 : 16}
                             strokeDasharray={`${Math.max(1, sl.dash - 2)} ${donutData.circumference}`}
                             strokeDashoffset={-sl.offset}
-                            opacity={isDimmed ? 0.25 : 1}
-                            className="transition-all duration-200 cursor-pointer"
+                            opacity={isDimmed ? 0.35 : 1}
+                            style={{
+                              transformOrigin: '80px 80px',
+                              transform: isActive ? 'scale(1.045)' : 'scale(1)',
+                              transition:
+                                'transform 180ms ease-out, opacity 180ms ease-out, stroke-width 180ms ease-out',
+                            }}
+                            className="cursor-pointer"
+                            onMouseEnter={() => setHoveredPair(sl.pair)}
+                            onMouseLeave={() =>
+                              setHoveredPair((cur) => (cur === sl.pair ? null : cur))
+                            }
                             onClick={() =>
                               setFocusedPair((cur) => (cur === sl.pair ? null : sl.pair))
                             }
@@ -2267,7 +2503,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                       {focusedSlice ? (
                         <>
                           <span className="font-num text-[11px] font-bold text-[#F4F4F5] truncate max-w-full">
-                            {focusedSlice.pair}
+                            <PairLabel pair={focusedSlice.pair} />
                           </span>
                           <span className="font-num text-base font-bold text-[#F4F4F5]">
                             {focusedSlice.sharePct.toFixed(0)}%
@@ -2297,18 +2533,30 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                     </div>
                   </div>
 
-                  <div className="space-y-1 max-h-[210px] overflow-y-auto obsidian-scroll pr-1">
+                  <div
+                    className="space-y-1 max-h-[210px] overflow-y-auto obsidian-scroll pr-1"
+                    onMouseLeave={() => setHoveredPair(null)}
+                  >
                     {donutData.slices.map((sl) => {
-                      const isFocused = focusedPair === sl.pair;
+                      const isActive = activePair === sl.pair;
+                      const isDimmed = activePair !== null && !isActive;
                       return (
                         <button
                           key={sl.pair}
                           type="button"
+                          onMouseEnter={() => setHoveredPair(sl.pair)}
+                          onMouseLeave={() =>
+                            setHoveredPair((cur) => (cur === sl.pair ? null : cur))
+                          }
                           onClick={() =>
                             setFocusedPair((cur) => (cur === sl.pair ? null : sl.pair))
                           }
-                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl transition-colors cursor-pointer ${
-                            isFocused ? 'bg-[#22222A] border border-white/[0.08]' : 'hover:bg-white/[0.04]'
+                          className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border transition-all duration-[180ms] ease-out cursor-pointer ${
+                            isActive
+                              ? 'bg-[#22222A] border-white/[0.12]'
+                              : isDimmed
+                              ? 'border-transparent opacity-55 hover:opacity-100 hover:bg-white/[0.04]'
+                              : 'border-transparent hover:bg-white/[0.04]'
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
@@ -2317,7 +2565,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                               style={{ backgroundColor: sl.color }}
                             />
                             <span className="font-num text-xs font-semibold text-[#F4F4F5] truncate">
-                              {sl.pair}
+                              <PairLabel pair={sl.pair} />
                             </span>
                             <span className="font-num text-[10px] text-zinc-500 shrink-0">
                               {sl.sharePct.toFixed(0)}%
@@ -2347,13 +2595,19 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Col 1: Strategy Breakdown */}
             <motion.div
               {...bentoMotion(0.09)}
-              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 space-y-2.5 flex flex-col h-fit"
+              className="rounded-3xl bg-[#141419] border border-white/[0.08] p-4 space-y-2.5 flex flex-col h-fit"
             >
               <h3 className="text-sm font-semibold text-[#F4F4F5]">
                 {t(lang, 'strategyBreakdown')}
               </h3>
               {analytics.strategies.length === 0 ? (
-                <p className="text-xs text-zinc-500 py-4 text-center">No strategy data yet.</p>
+                <div className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] py-5 px-3">
+                  <EmptyStateCandles
+                    compact
+                    title="No Strategy Data Found"
+                    subtitle="Close trades with a strategy to compare performance."
+                  />
+                </div>
               ) : (
                 <div className="space-y-2.5 max-h-[240px] overflow-y-auto obsidian-scroll pr-1">
                   {(() => {
@@ -2361,7 +2615,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                       1,
                       ...analytics.strategies.map((s) => Math.abs(s.pnl))
                     );
-                    return analytics.strategies.map((s) => {
+                    return analytics.strategies.map((s, idx) => {
                       const wr = (s.wins / s.count) * 100;
                       const barPct = Math.max(6, (Math.abs(s.pnl) / maxAbsPnl) * 100);
                       return (
@@ -2384,11 +2638,17 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                             </span>
                           </div>
                           <div className="h-1 w-full rounded-full bg-[#22222A] overflow-hidden">
-                            <div
+                            <motion.div
+                              initial={{ width: 0 }}
+                              animate={{ width: `${barPct}%` }}
+                              transition={{
+                                duration: 0.45,
+                                ease: 'easeOut',
+                                delay: Math.min(idx * 0.03, 0.2),
+                              }}
                               className={`h-full rounded-full ${
                                 s.pnl >= 0 ? 'bg-emerald-500' : 'bg-rose-500'
                               }`}
-                              style={{ width: `${barPct}%` }}
                             />
                           </div>
                         </div>
@@ -2402,15 +2662,19 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Col 2: Custom Tag Breakdown */}
             <motion.div
               {...bentoMotion(0.13)}
-              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 space-y-2.5 flex flex-col h-fit"
+              className="rounded-3xl bg-[#141419] border border-white/[0.08] p-4 space-y-2.5 flex flex-col h-fit"
             >
               <h3 className="text-sm font-semibold text-[#F4F4F5]">
                 {t(lang, 'customTagBreakdown')}
               </h3>
               {analytics.tags.length === 0 ? (
-                <p className="text-xs text-zinc-500 py-4 text-center">
-                  No tagged closed trades yet.
-                </p>
+                <div className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] py-5 px-3">
+                  <EmptyStateCandles
+                    compact
+                    title="No Tag Data Found"
+                    subtitle="No tagged closed trades match your filters."
+                  />
+                </div>
               ) : (
                 <div className="space-y-2.5 max-h-[240px] overflow-y-auto obsidian-scroll pr-1">
                   {(() => {
@@ -2418,7 +2682,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                       1,
                       ...analytics.tags.map((tg) => Math.abs(tg.pnl))
                     );
-                    return analytics.tags.map((tg) => {
+                    return analytics.tags.map((tg, idx) => {
                       const wr = (tg.wins / tg.count) * 100;
                       const barPct = Math.max(6, (Math.abs(tg.pnl) / maxAbsPnl) * 100);
                       return (
@@ -2441,11 +2705,17 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                             </span>
                           </div>
                           <div className="h-1 w-full rounded-full bg-[#22222A] overflow-hidden">
-                            <div
+                            <motion.div
+                              initial={{ width: 0 }}
+                              animate={{ width: `${barPct}%` }}
+                              transition={{
+                                duration: 0.45,
+                                ease: 'easeOut',
+                                delay: Math.min(idx * 0.03, 0.2),
+                              }}
                               className={`h-full rounded-full ${
                                 tg.pnl >= 0 ? 'bg-emerald-500' : 'bg-rose-500'
                               }`}
-                              style={{ width: `${barPct}%` }}
                             />
                           </div>
                         </div>
@@ -2459,7 +2729,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Col 3: Trading Session / Day of Week Performance */}
             <motion.div
               {...bentoMotion(0.17)}
-              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 space-y-2.5 flex flex-col h-fit"
+              className="rounded-3xl bg-[#141419] border border-white/[0.08] p-4 space-y-2.5 flex flex-col h-fit"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-baseline gap-2 min-w-0">
@@ -2485,38 +2755,63 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                     role="tab"
                     aria-selected={sessionCardMode === 'SESSION'}
                     onClick={() => setSessionCardMode('SESSION')}
-                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                    className={`relative px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                       sessionCardMode === 'SESSION'
-                        ? 'bg-[#F4F4F5] text-[#09090B]'
+                        ? 'text-[#09090B]'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    Session
+                    {sessionCardMode === 'SESSION' && (
+                      <motion.div
+                        layoutId="recap-session-pill"
+                        layoutDependency={sessionCardMode}
+                        transition={obsidianSpring}
+                        className="absolute inset-0 rounded-md bg-[#F4F4F5]"
+                      />
+                    )}
+                    <span className="relative z-10">Session</span>
                   </button>
                   <button
                     type="button"
                     role="tab"
                     aria-selected={sessionCardMode === 'DAY'}
                     onClick={() => setSessionCardMode('DAY')}
-                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                    className={`relative px-2 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                       sessionCardMode === 'DAY'
-                        ? 'bg-[#F4F4F5] text-[#09090B]'
+                        ? 'text-[#09090B]'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    Day
+                    {sessionCardMode === 'DAY' && (
+                      <motion.div
+                        layoutId="recap-session-pill"
+                        layoutDependency={sessionCardMode}
+                        transition={obsidianSpring}
+                        className="absolute inset-0 rounded-md bg-[#F4F4F5]"
+                      />
+                    )}
+                    <span className="relative z-10">Day</span>
                   </button>
                 </div>
               </div>
 
               {sessionCardMode === 'SESSION' ? (
+                analytics.sessions.every((s) => s.count === 0) ? (
+                  <div className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] py-5 px-3">
+                    <EmptyStateCandles
+                      compact
+                      title="No Session Data Found"
+                      subtitle="No closed trades match your active filters."
+                    />
+                  </div>
+                ) : (
                 <div className="space-y-2.5 max-h-[240px] overflow-y-auto obsidian-scroll pr-1">
                   {(() => {
                     const maxAbsPnl = Math.max(
                       1,
                       ...analytics.sessions.map((s) => Math.abs(s.pnl))
                     );
-                    return analytics.sessions.map((sess) => {
+                    return analytics.sessions.map((sess, idx) => {
                       const wr = sess.count > 0 ? (sess.wins / sess.count) * 100 : 0;
                       const barPct =
                         sess.count > 0 ? Math.max(6, (Math.abs(sess.pnl) / maxAbsPnl) * 100) : 0;
@@ -2548,11 +2843,17 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                           </div>
                           <div className="h-1 w-full rounded-full bg-[#22222A] overflow-hidden">
                             {barPct > 0 && (
-                              <div
+                              <motion.div
+                                initial={{ width: 0 }}
+                                animate={{ width: `${barPct}%` }}
+                                transition={{
+                                  duration: 0.45,
+                                  ease: 'easeOut',
+                                  delay: Math.min(idx * 0.03, 0.2),
+                                }}
                                 className={`h-full rounded-full ${
                                   sess.pnl >= 0 ? 'bg-emerald-500' : 'bg-rose-500'
                                 }`}
-                                style={{ width: `${barPct}%` }}
                               />
                             )}
                           </div>
@@ -2561,9 +2862,18 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                     });
                   })()}
                 </div>
+                )
+              ) : weekdayPerformance.days.every((d) => d.tradeCount === 0) ? (
+                <div className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] py-5 px-3">
+                  <EmptyStateCandles
+                    compact
+                    title="No Weekday Data Found"
+                    subtitle="No closed trades match your active filters."
+                  />
+                </div>
               ) : (
                 <div className="space-y-2 max-h-[240px] overflow-y-auto obsidian-scroll pr-1">
-                  {weekdayPerformance.days.map((day) => {
+                  {weekdayPerformance.days.map((day, idx) => {
                     const hasPnl = Math.abs(day.netPnlDollar) > 0;
                     const barPct = hasPnl
                       ? Math.max(4, (Math.abs(day.netPnlDollar) / weekdayPerformance.maxAbsPnl) * 100)
@@ -2598,11 +2908,17 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         </div>
                         <div className="h-1 w-full rounded-full bg-[#22222A] overflow-hidden">
                           {barPct > 0 && (
-                            <div
-                              className={`h-full rounded-full transition-all ${
+                            <motion.div
+                              initial={{ width: 0 }}
+                              animate={{ width: `${barPct}%` }}
+                              transition={{
+                                duration: 0.45,
+                                ease: 'easeOut',
+                                delay: Math.min(idx * 0.03, 0.2),
+                              }}
+                              className={`h-full rounded-full ${
                                 day.netPnlDollar >= 0 ? 'bg-[#10B981]' : 'bg-[#F43F5E]'
                               }`}
-                              style={{ width: `${barPct}%` }}
                             />
                           )}
                         </div>
@@ -2626,7 +2942,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
           <div className="lg:col-span-5 flex flex-col gap-4">
             <motion.div
               {...bentoMotion(0.0)}
-              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col gap-3 h-fit"
+              className="rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col gap-3 h-fit"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-[#F4F4F5]">
@@ -2636,31 +2952,56 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                   <button
                     type="button"
                     onClick={() => setPsychMode('RULE')}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                    className={`relative px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                       psychMode === 'RULE'
-                        ? 'bg-[#F4F4F5] text-[#09090B]'
+                        ? 'text-[#09090B]'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    Rule Check
+                    {psychMode === 'RULE' && (
+                      <motion.div
+                        layoutId="recap-psych-pill"
+                        layoutDependency={psychMode}
+                        transition={obsidianSpring}
+                        className="absolute inset-0 rounded-full bg-[#F4F4F5]"
+                      />
+                    )}
+                    <span className="relative z-10">Rule Check</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setPsychMode('EMOTION')}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                    className={`relative px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                       psychMode === 'EMOTION'
-                        ? 'bg-[#F4F4F5] text-[#09090B]'
+                        ? 'text-[#09090B]'
                         : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    Emotion Before
+                    {psychMode === 'EMOTION' && (
+                      <motion.div
+                        layoutId="recap-psych-pill"
+                        layoutDependency={psychMode}
+                        transition={obsidianSpring}
+                        className="absolute inset-0 rounded-full bg-[#F4F4F5]"
+                      />
+                    )}
+                    <span className="relative z-10">Emotion Before</span>
                   </button>
                 </div>
               </div>
 
               {psychMode === 'RULE' ? (
+                psychology.rules.every((g) => g.count === 0) ? (
+                  <div className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] py-6 px-3">
+                    <EmptyStateCandles
+                      compact
+                      title="No Discipline Data Found"
+                      subtitle="Close trades to analyze rule compliance."
+                    />
+                  </div>
+                ) : (
                 <div className="space-y-2">
-                  {psychology.rules.map((g) => {
+                  {psychology.rules.map((g, idx) => {
                     const wr = g.count > 0 ? (g.wins / g.count) * 100 : 0;
                     const accentText =
                       g.status === 'FULL'
@@ -2678,7 +3019,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                     return (
                       <div
                         key={g.status}
-                        className="rounded-2xl bg-[#22222A] border border-white/[0.08] p-3 space-y-1.5"
+                        className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] p-3 space-y-1.5"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className={`text-xs font-semibold ${accentText}`}>
@@ -2706,29 +3047,40 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                           </div>
                         </div>
 
-                        <div className="h-1.5 w-full rounded-full bg-[#111116] overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all ${accentBar}`}
-                            style={{ width: `${wr}%` }}
+                        <div className="h-1.5 w-full rounded-full bg-[#1C1C23] overflow-hidden">
+                          <motion.div
+                            initial={{ width: 0 }}
+                            animate={{ width: `${wr}%` }}
+                            transition={{
+                              duration: 0.45,
+                              ease: 'easeOut',
+                              delay: Math.min(idx * 0.04, 0.2),
+                            }}
+                            className={`h-full rounded-full ${accentBar}`}
                           />
                         </div>
                       </div>
                     );
                   })}
                 </div>
+                )
               ) : psychology.emotions.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center py-6">
-                  <p className="text-xs text-zinc-500">No closed trades with emotions logged yet.</p>
+                <div className="flex-1 flex items-center justify-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] py-6 px-3">
+                  <EmptyStateCandles
+                    compact
+                    title="No Emotion Data Found"
+                    subtitle="No closed trades with emotions logged yet."
+                  />
                 </div>
               ) : (
                 <div className="space-y-2 max-h-[280px] overflow-y-auto obsidian-scroll pr-1">
-                  {psychology.emotions.map((em) => {
+                  {psychology.emotions.map((em, idx) => {
                     const wr = em.count > 0 ? (em.wins / em.count) * 100 : 0;
                     const barColor = em.pnl >= 0 ? 'bg-emerald-500' : 'bg-rose-500';
                     return (
                       <div
                         key={em.emotion}
-                        className="rounded-2xl bg-[#22222A] border border-white/[0.08] p-3 space-y-1.5"
+                        className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] p-3 space-y-1.5"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-xs font-semibold text-[#F4F4F5] truncate">
@@ -2754,10 +3106,16 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                             {wr.toFixed(0)}% WR · {formatR(em.totalR)}
                           </div>
                         </div>
-                        <div className="h-1.5 w-full rounded-full bg-[#111116] overflow-hidden">
-                          <div
-                            className={`h-full rounded-full transition-all ${barColor}`}
-                            style={{ width: `${wr}%` }}
+                        <div className="h-1.5 w-full rounded-full bg-[#1C1C23] overflow-hidden">
+                          <motion.div
+                            initial={{ width: 0 }}
+                            animate={{ width: `${wr}%` }}
+                            transition={{
+                              duration: 0.45,
+                              ease: 'easeOut',
+                              delay: Math.min(idx * 0.03, 0.2),
+                            }}
+                            className={`h-full rounded-full ${barColor}`}
                           />
                         </div>
                       </div>
@@ -2770,7 +3128,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Execution Grade vs. PnL Bento Card */}
             <motion.div
               {...bentoMotion(0.07)}
-              className="rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col gap-3 h-fit"
+              className="rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col gap-3 h-fit"
             >
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-[#F4F4F5]">
@@ -2781,8 +3139,17 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                 </span>
               </div>
 
+              {gradePerformance.tiers.every((tier) => tier.tradeCount === 0) ? (
+                <div className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] py-5 px-3">
+                  <EmptyStateCandles
+                    compact
+                    title="No Execution Grade Data"
+                    subtitle="Assign grades on closed trades to compare grade vs. PnL."
+                  />
+                </div>
+              ) : (
               <div className="space-y-2.5 overflow-x-auto obsidian-scroll">
-                {gradePerformance.tiers.map((tier) => {
+                {gradePerformance.tiers.map((tier, idx) => {
                   const hasPnl = Math.abs(tier.netPnlDollar) > 0;
                   const barPct = hasPnl
                     ? Math.max(4, (Math.abs(tier.netPnlDollar) / gradePerformance.maxAbsPnl) * 100)
@@ -2829,12 +3196,16 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
 
                       <div className="h-1 w-full rounded-full bg-[#22222A] overflow-hidden">
                         {barPct > 0 && (
-                          <div
-                            className="h-full rounded-full transition-all"
-                            style={{
-                              width: `${barPct}%`,
-                              backgroundColor: tier.accent,
+                          <motion.div
+                            initial={{ width: 0 }}
+                            animate={{ width: `${barPct}%` }}
+                            transition={{
+                              duration: 0.45,
+                              ease: 'easeOut',
+                              delay: Math.min(idx * 0.04, 0.2),
                             }}
+                            className="h-full rounded-full"
+                            style={{ backgroundColor: tier.accent }}
                           />
                         )}
                       </div>
@@ -2842,13 +3213,14 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                   );
                 })}
               </div>
+              )}
             </motion.div>
           </div>
 
           {/* Right (7 cols): Monthly PnL Calendar (expands cleanly down to bottom margin) */}
           <motion.div
             {...bentoMotion(0.04)}
-            className="lg:col-span-7 rounded-3xl bg-[#1A1A20] border border-white/[0.11] p-4 flex flex-col gap-3 lg:h-full lg:self-stretch"
+            className="lg:col-span-7 rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col gap-3 lg:h-full lg:self-stretch"
           >
             <div className="flex items-center justify-between gap-2 shrink-0">
               <h3 className="text-sm font-semibold text-[#F4F4F5]">
@@ -2895,11 +3267,11 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                 const isSelected = selectedDayKey === cell.key;
 
                 if (!dayInfo) {
-                  // Subtle elevated empty day cell
+                  // Subtle recessed empty day cell
                   return (
                     <div
                       key={cell.key}
-                      className="min-h-[52px] lg:min-h-[72px] h-full flex flex-col items-center justify-center rounded-xl bg-[#22222A]/60 border border-white/[0.08] text-zinc-500"
+                      className="min-h-[52px] lg:min-h-[72px] h-full flex flex-col items-center justify-center rounded-xl bg-[#0D0D11]/85 border border-white/[0.06] text-zinc-500"
                     >
                       <span className="font-num text-xs">{cell.day}</span>
                     </div>
@@ -2919,7 +3291,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         ? 'bg-emerald-500/15 border border-emerald-500/20 text-emerald-300'
                         : isLoss
                         ? 'bg-rose-500/15 border border-rose-500/20 text-rose-300'
-                        : 'bg-[#22222A] border border-white/[0.08] text-zinc-300'
+                        : 'bg-[#1B1B22] border border-white/[0.08] text-zinc-300'
                     } ${isSelected ? 'ring-1 ring-[#F4F4F5]' : ''}`}
                   >
                     <span className="font-num text-xs opacity-80 leading-none">
@@ -2959,7 +3331,9 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                     <div key={tr.id} className="flex items-center justify-between py-1.5 text-xs">
                       <div className="flex items-center gap-2">
                         <TradeNumberBadge number={tr.tradeNumber} size="xs" />
-                        <span className="font-num font-semibold text-[#F4F4F5]">{tr.pair}</span>
+                        <span className="font-num font-semibold text-[#F4F4F5]">
+                          <PairLabel pair={tr.pair} />
+                        </span>
                         <span className="text-zinc-500">{tr.status}</span>
                       </div>
                       <span

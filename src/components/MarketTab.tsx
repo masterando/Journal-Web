@@ -1,8 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
   CheckCircle2,
   Lock,
+  Maximize2,
   Minimize2,
   Plus,
   RefreshCw,
@@ -26,7 +28,11 @@ import { formatDateTime, formatMoney, formatPercent, formatPrice, formatR } from
 import { formatRuleCheckLabel, t } from '../utils/i18n';
 import { fetchLivePrice } from '../utils/livePrices';
 import { uid } from '../utils/storage';
+import { EmptyStateCandles } from './EmptyStateCandles';
+import { AnimatedNumber, KpiSheenBar, obsidianEase } from './MotionPrimitives';
+import { ObsidianDatePicker } from './ObsidianDatePicker';
 import { ObsidianSelect } from './ObsidianSelect';
+import { PairLabel } from './PairLabel';
 import { TradeDetail } from './TradeDetail';
 
 interface MarketTabProps {
@@ -40,6 +46,24 @@ interface MarketTabProps {
   onEditTrade: (trade: Trade) => void;
   onDeleteTrade: (tradeId: string) => void;
   onUpdateData: (updater: (prev: JournalDataV9) => JournalDataV9) => void;
+}
+
+type MarketTimeFilter =
+  | 'ALL'
+  | 'THIS_MONTH'
+  | 'LAST_MONTH'
+  | 'THIS_YEAR'
+  | 'LAST_YEAR'
+  | 'CUSTOM';
+
+function parseLocalDateBoundary(dateStr: string, endOfDay: boolean): number | null {
+  if (!dateStr) return null;
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const [year, month, day] = parts;
+  return endOfDay
+    ? new Date(year, month - 1, day, 23, 59, 59, 999).getTime()
+    : new Date(year, month - 1, day, 0, 0, 0, 0).getTime();
 }
 
 export function MarketTab({
@@ -56,7 +80,10 @@ export function MarketTab({
 }: MarketTabProps) {
   const lang = data.settings.appLanguage;
   const [searchQuery, setSearchQuery] = useState('');
-  const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+  const [timeFilter, setTimeFilter] = useState<MarketTimeFilter>('ALL');
+  const [customDateFrom, setCustomDateFrom] = useState('');
+  const [customDateTo, setCustomDateTo] = useState('');
   const [accountFilter, setAccountFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [strategyFilter, setStrategyFilter] = useState('ALL');
@@ -85,7 +112,17 @@ export function MarketTab({
   const [syncingMtm, setSyncingMtm] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const [syncSnackbar, setSyncSnackbar] = useState<{ message: string; ok: boolean } | null>(null);
+  const [mtmFlashDir, setMtmFlashDir] = useState<'green' | 'red' | null>(null);
+  const [cardFlashDirs, setCardFlashDirs] = useState<Record<string, 'green' | 'red'>>({});
   const snackbarTimerRef = useRef<number | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (snackbarTimerRef.current) window.clearTimeout(snackbarTimerRef.current);
+      if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
 
   const showSyncSnackbar = (message: string, ok: boolean) => {
     setSyncSnackbar({ message, ok });
@@ -152,7 +189,30 @@ export function MarketTab({
 
   const filteredTrades = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const now = new Date();
+    let timeStartMs: number | null = null;
+    let timeEndMs: number | null = null;
+
+    if (timeFilter === 'THIS_MONTH') {
+      timeStartMs = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0).getTime();
+      timeEndMs = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999).getTime();
+    } else if (timeFilter === 'LAST_MONTH') {
+      timeStartMs = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0).getTime();
+      timeEndMs = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999).getTime();
+    } else if (timeFilter === 'THIS_YEAR') {
+      timeStartMs = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0).getTime();
+      timeEndMs = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999).getTime();
+    } else if (timeFilter === 'LAST_YEAR') {
+      timeStartMs = new Date(now.getFullYear() - 1, 0, 1, 0, 0, 0, 0).getTime();
+      timeEndMs = new Date(now.getFullYear() - 1, 11, 31, 23, 59, 59, 999).getTime();
+    } else if (timeFilter === 'CUSTOM') {
+      timeStartMs = parseLocalDateBoundary(customDateFrom, false);
+      timeEndMs = parseLocalDateBoundary(customDateTo, true);
+    }
+
     return marketTrades.filter((tr) => {
+      if (timeStartMs !== null && tr.openTimeMillis < timeStartMs) return false;
+      if (timeEndMs !== null && tr.openTimeMillis > timeEndMs) return false;
       if (accountFilter !== 'ALL' && tr.accountId !== accountFilter) return false;
       if (statusFilter !== 'ALL' && tr.status !== statusFilter) return false;
       if (strategyFilter !== 'ALL' && tr.strategy !== strategyFilter) return false;
@@ -163,10 +223,22 @@ export function MarketTab({
       }
       return true;
     });
-  }, [marketTrades, accountFilter, statusFilter, strategyFilter, tagFilter, searchQuery]);
+  }, [
+    marketTrades,
+    timeFilter,
+    customDateFrom,
+    customDateTo,
+    accountFilter,
+    statusFilter,
+    strategyFilter,
+    tagFilter,
+    searchQuery,
+  ]);
 
-  const tradesLoggedSubtitle = useMemo(() => {
-    if (filteredTrades.length === 0) return 'No trades logged';
+  const tradesLoggedMeta = useMemo(() => {
+    if (filteredTrades.length === 0) {
+      return { topPair: '', topStrat: '', fallback: 'No trades logged' };
+    }
     const pairCounts = new Map<string, number>();
     const stratCounts = new Map<string, number>();
     for (const tr of filteredTrades) {
@@ -189,13 +261,38 @@ export function MarketTab({
         topStratCount = v;
       }
     }
-    if (topPair && topStrat) return `${topPair} · ${topStrat}`;
-    return topPair || topStrat || `${marketTrades.length} total`;
+    return { topPair, topStrat, fallback: `${marketTrades.length} total` };
   }, [filteredTrades, marketTrades.length]);
 
-  const activeFilterCount = [accountFilter, statusFilter, strategyFilter, tagFilter].filter(
-    (v) => v !== 'ALL'
-  ).length;
+  const activeFilterCount = [
+    timeFilter,
+    accountFilter,
+    statusFilter,
+    strategyFilter,
+    tagFilter,
+  ].filter((v) => v !== 'ALL').length;
+
+  const handleResetFilters = () => {
+    setTimeFilter('ALL');
+    setCustomDateFrom('');
+    setCustomDateTo('');
+    setAccountFilter('ALL');
+    setStatusFilter('ALL');
+    setStrategyFilter('ALL');
+    setTagFilter('ALL');
+  };
+
+  const timeOptions = useMemo(
+    () => [
+      { value: 'ALL', label: 'All Time' },
+      { value: 'THIS_MONTH', label: 'This Month' },
+      { value: 'LAST_MONTH', label: 'Last Month' },
+      { value: 'THIS_YEAR', label: 'This Year' },
+      { value: 'LAST_YEAR', label: 'Last Year' },
+      { value: 'CUSTOM', label: 'Custom Range' },
+    ],
+    []
+  );
 
   const accountOptions = useMemo(
     () => [
@@ -238,6 +335,15 @@ export function MarketTab({
     if (runningTrades.length === 0 || syncingMtm) return;
     setSyncingMtm(true);
     setSyncFeedback(null);
+    setMtmFlashDir(null);
+    setCardFlashDirs({});
+
+    const prevTotalUnrealized = unrealizedSummary;
+    const prevTradeUnrealized = new Map<string, number>();
+    for (const tr of runningTrades) {
+      const latest = getLatestMtmForTrade(tr.id, data.mtmUpdates);
+      prevTradeUnrealized.set(tr.id, latest?.unrealizedPnlDollar ?? 0);
+    }
 
     const updates: MtmUpdate[] = [];
     const usedSources = new Set<string>();
@@ -277,10 +383,50 @@ export function MarketTab({
     );
 
     if (updates.length > 0) {
+      const updatedMap = new Map(updates.map((u) => [u.tradeId, u.unrealizedPnlDollar]));
+      let nextTotalUnrealized = 0;
+      const nextCardDirs: Record<string, 'green' | 'red'> = {};
+      for (const tr of runningTrades) {
+        const prevVal = prevTradeUnrealized.get(tr.id) ?? 0;
+        const nextVal = updatedMap.has(tr.id) ? updatedMap.get(tr.id)! : prevVal;
+        nextTotalUnrealized += nextVal;
+        if (updatedMap.has(tr.id)) {
+          nextCardDirs[tr.id] =
+            nextVal > prevVal
+              ? 'green'
+              : nextVal < prevVal
+              ? 'red'
+              : nextVal >= 0
+              ? 'green'
+              : 'red';
+        }
+      }
+
+      const totalDir: 'green' | 'red' =
+        nextTotalUnrealized > prevTotalUnrealized
+          ? 'green'
+          : nextTotalUnrealized < prevTotalUnrealized
+          ? 'red'
+          : nextTotalUnrealized >= 0
+          ? 'green'
+          : 'red';
+
       onUpdateData((prev) => ({
         ...prev,
         mtmUpdates: [...prev.mtmUpdates, ...updates],
       }));
+
+      setMtmFlashDir(totalDir);
+      setCardFlashDirs(nextCardDirs);
+      if (flashTimerRef.current) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+      flashTimerRef.current = window.setTimeout(() => {
+        setMtmFlashDir(null);
+        setCardFlashDirs({});
+        flashTimerRef.current = null;
+      }, 600);
+
       const sourcesLabel = Array.from(usedSources).join(', ');
       const msg =
         syncedCount === 1
@@ -334,10 +480,10 @@ export function MarketTab({
 
   return (
     <div className="space-y-4">
-      {/* 4-Column Top Summary Bento Grid (elevated charcoal surface) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      {/* Unified 4-Column Top Summary Bar */}
+      <KpiSheenBar className="rounded-2xl bg-[#1A1A20] border border-white/[0.10] grid grid-cols-2 lg:grid-cols-4 lg:divide-x divide-white/[0.08] overflow-hidden">
         {/* Card 1: Realized PnL */}
-        <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-3.5">
+        <div className="p-4 min-w-0 border-b border-r border-white/[0.08] lg:border-b-0 lg:border-r-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-zinc-400">{t(lang, 'realizedPnl')}</span>
             <span className="font-num text-[11px] text-zinc-500">
@@ -353,9 +499,15 @@ export function MarketTab({
                 : 'text-[#F4F4F5]'
             }`}
           >
-            {formatMoney(realizedSummary.totalDollar, data.settings.displayCurrency, privacyMode, {
-              signed: true,
-            })}
+            <AnimatedNumber
+              value={realizedSummary.totalDollar}
+              privacyMode={privacyMode}
+              format={(v) =>
+                formatMoney(v, data.settings.displayCurrency, privacyMode, {
+                  signed: true,
+                })
+              }
+            />
           </div>
           <div className="font-num text-xs text-zinc-500 mt-0.5">
             Net {formatR(realizedSummary.totalR)}
@@ -363,14 +515,14 @@ export function MarketTab({
         </div>
 
         {/* Card 2: Active Positions + 1-Tap Live Price MTM Sync */}
-        <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-3.5">
+        <div className="p-4 min-w-0 border-b border-white/[0.08] lg:border-b-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-zinc-400 truncate">{t(lang, 'activePositions')}</span>
             <button
               type="button"
               onClick={handleSyncLiveMtm}
               disabled={runningTrades.length === 0 || syncingMtm}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#26262F] text-[10px] font-medium text-[#F4F4F5] hover:bg-[#30303B] disabled:opacity-40 transition-colors shrink-0 cursor-pointer"
+              className="tap-press inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#26262F] text-[10px] font-medium text-[#F4F4F5] hover:bg-[#30303B] disabled:opacity-40 shrink-0 cursor-pointer"
             >
               <RefreshCw className={`h-2.5 w-2.5 ${syncingMtm ? 'animate-spin' : ''}`} />
               {syncingMtm ? t(lang, 'syncing') : t(lang, 'syncMtm')}
@@ -381,17 +533,31 @@ export function MarketTab({
               {runningTrades.length}
             </div>
             <div
-              className={`font-num text-sm font-semibold truncate ${
+              className={`font-num text-sm font-semibold truncate rounded-md px-1 -mx-1 transition-opacity duration-200 ${
+                syncingMtm ? 'opacity-60 motion-safe:animate-pulse' : 'opacity-100'
+              } ${
                 unrealizedSummary > 0
                   ? 'text-emerald-400'
                   : unrealizedSummary < 0
                   ? 'text-rose-400'
                   : 'text-zinc-400'
+              } ${
+                mtmFlashDir === 'green'
+                  ? 'pnl-flash-green'
+                  : mtmFlashDir === 'red'
+                  ? 'pnl-flash-red'
+                  : ''
               }`}
             >
-              {formatMoney(unrealizedSummary, data.settings.displayCurrency, privacyMode, {
-                signed: true,
-              })}
+              <AnimatedNumber
+                value={unrealizedSummary}
+                privacyMode={privacyMode}
+                format={(v) =>
+                  formatMoney(v, data.settings.displayCurrency, privacyMode, {
+                    signed: true,
+                  })
+                }
+              />
             </div>
           </div>
           <div className="text-[11px] text-zinc-500 mt-0.5 truncate">
@@ -401,7 +567,7 @@ export function MarketTab({
         </div>
 
         {/* Card 3: Win Rate */}
-        <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-3.5">
+        <div className="p-4 min-w-0 border-r border-white/[0.08] lg:border-r-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-zinc-400">{t(lang, 'winRate')}</span>
             <span className="font-num text-[11px] text-zinc-500">
@@ -409,7 +575,10 @@ export function MarketTab({
             </span>
           </div>
           <div className="font-num text-xl font-bold text-[#F4F4F5] mt-1.5">
-            {realizedSummary.winRate.toFixed(1)}%
+            <AnimatedNumber
+              value={realizedSummary.winRate}
+              format={(v) => `${v.toFixed(1)}%`}
+            />
           </div>
           <div className="font-num text-xs text-zinc-500 mt-0.5">
             {realizedSummary.wins}W / {realizedSummary.losses}L / {realizedSummary.beps}BE
@@ -417,7 +586,7 @@ export function MarketTab({
         </div>
 
         {/* Card 4: Trades Logged */}
-        <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-3.5">
+        <div className="p-4 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-zinc-400">Trades Logged</span>
             <span className="font-num text-[11px] text-zinc-500">
@@ -425,159 +594,201 @@ export function MarketTab({
             </span>
           </div>
           <div className="font-num text-xl font-bold text-[#F4F4F5] mt-1.5">
-            {filteredTrades.length}
-          </div>
-          <div className="text-xs text-zinc-500 mt-0.5 truncate">{tradesLoggedSubtitle}</div>
-        </div>
-      </div>
-
-      {/* Single Compact Desktop Toolbar Row */}
-      <div className="space-y-2 relative z-30">
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* Compact Search Input */}
-          <div className="relative flex-1 min-w-[180px] sm:flex-none sm:w-64 lg:w-72">
-            <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={t(lang, 'searchPlaceholder')}
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-[#1A1A20] border border-white/[0.12] text-[#F4F4F5] placeholder:text-zinc-500 hover:border-white/[0.18] focus:outline-none focus:border-white/25 transition-colors"
+            <AnimatedNumber
+              value={filteredTrades.length}
+              format={(v) => String(Math.round(v))}
             />
           </div>
+          <div className="text-xs text-zinc-500 mt-0.5 truncate">
+            {tradesLoggedMeta.topPair && tradesLoggedMeta.topStrat ? (
+              <>
+                <PairLabel pair={tradesLoggedMeta.topPair} /> · {tradesLoggedMeta.topStrat}
+              </>
+            ) : tradesLoggedMeta.topPair ? (
+              <PairLabel pair={tradesLoggedMeta.topPair} />
+            ) : (
+              tradesLoggedMeta.topStrat || tradesLoggedMeta.fallback
+            )}
+          </div>
+        </div>
+      </KpiSheenBar>
 
-          {/* Mobile-only filter toggle button */}
+      {/* Single Sleek Borderless Horizontal Toolbar Row */}
+      <div className="relative z-30 flex flex-wrap items-center gap-2">
+        {/* Search Input */}
+        <div className="relative flex-1 min-w-[170px] sm:flex-none sm:w-56 lg:w-64">
+          <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={t(lang, 'searchPlaceholder')}
+            className="w-full h-9 pl-9 pr-3 text-xs rounded-xl bg-[#1A1A20] border border-white/[0.12] text-[#F4F4F5] placeholder:text-zinc-500 hover:border-white/[0.18] focus:outline-none focus:border-white/25 transition-colors"
+          />
+        </div>
+
+        {/* Filter Icon Button */}
+        <button
+          type="button"
+          onClick={() => setShowFilters((v) => !v)}
+          title="Toggle filters"
+          aria-label="Toggle filters"
+          aria-expanded={showFilters}
+          className={`tap-press relative h-9 w-9 rounded-full border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+            showFilters
+              ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
+              : activeFilterCount > 0
+              ? 'bg-[#22222A] border-white/25 text-[#F4F4F5] hover:text-white'
+              : 'bg-[#22222A] border-white/[0.08] text-zinc-300 hover:text-white'
+          }`}
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+          {activeFilterCount > 0 && (
+            <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[#F4F4F5] ring-2 ring-[#09090B]" />
+          )}
+        </button>
+
+        {/* Inline Horizontal Borderless Filter Controls */}
+        <AnimatePresence initial={false}>
+          {showFilters && (
+            <motion.div
+              key="market-inline-filters"
+              initial={{ opacity: 0, x: -10 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -10 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              className="flex flex-wrap items-center gap-2"
+            >
+              {/* 1) Time Filter */}
+              <ObsidianSelect
+                value={timeFilter}
+                onChange={(v) => setTimeFilter(v as MarketTimeFilter)}
+                options={timeOptions}
+                ariaLabel="Filter by time"
+              />
+
+              {/* Inline Custom Date Range Inputs */}
+              {timeFilter === 'CUSTOM' && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400">
+                    <span>From</span>
+                    <ObsidianDatePicker
+                      value={customDateFrom}
+                      onChange={setCustomDateFrom}
+                      placeholder="Start date"
+                      ariaLabel="Custom start date"
+                      triggerClassName="h-8 py-1 px-2.5 min-w-[126px]"
+                    />
+                  </div>
+                  <div className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400">
+                    <span>To</span>
+                    <ObsidianDatePicker
+                      value={customDateTo}
+                      onChange={setCustomDateTo}
+                      placeholder="End date"
+                      ariaLabel="Custom end date"
+                      triggerClassName="h-8 py-1 px-2.5 min-w-[126px]"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* 2) All Accounts */}
+              <ObsidianSelect
+                value={accountFilter}
+                onChange={setAccountFilter}
+                options={accountOptions}
+                ariaLabel="Filter by account"
+              />
+
+              {/* 3) Status */}
+              <ObsidianSelect
+                value={statusFilter}
+                onChange={setStatusFilter}
+                options={statusOptions}
+                ariaLabel="Filter by status"
+              />
+
+              {/* 4) Strategy */}
+              <ObsidianSelect
+                value={strategyFilter}
+                onChange={setStrategyFilter}
+                options={strategyOptions}
+                ariaLabel="Filter by strategy"
+              />
+
+              {/* 5) Tag */}
+              <ObsidianSelect
+                value={tagFilter}
+                onChange={setTagFilter}
+                options={tagOptions}
+                ariaLabel="Filter by tag"
+              />
+
+              {/* Subtle Reset Button when any filter is active */}
+              {activeFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="tap-press px-2 py-1.5 rounded-xl text-xs font-medium text-zinc-400 hover:text-[#F4F4F5] hover:bg-[#22222A] transition-colors cursor-pointer"
+                >
+                  Reset
+                </button>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Right: Icon-Only Compact Toggle + Icon-Only Add Button */}
+        <div className="ml-auto flex items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setShowMobileFilters((v) => !v)}
-            className={`sm:hidden inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
-              showMobileFilters || activeFilterCount > 0
-                ? 'bg-[#F4F4F5] text-[#09090B]'
-                : 'bg-[#1A1A20] border border-white/[0.12] text-zinc-300 hover:text-white hover:border-white/[0.18]'
+            onClick={toggleCompactCards}
+            aria-pressed={compactCards}
+            title="Compact Mode"
+            aria-label="Toggle Compact Mode"
+            className={`tap-press h-9 w-9 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              compactCards
+                ? 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
+                : 'bg-[#1A1A20] border border-white/[0.12] text-zinc-400 hover:text-zinc-100 hover:border-white/[0.18]'
             }`}
-            aria-label="Toggle filters"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            {activeFilterCount > 0 && <span className="font-num">{activeFilterCount}</span>}
+            {compactCards ? (
+              <Maximize2 className="h-4 w-4" />
+            ) : (
+              <Minimize2 className="h-4 w-4" />
+            )}
           </button>
 
-          {/* Inline Compact Desktop Custom Obsidian Dropdowns */}
-          <div className="hidden sm:flex flex-wrap items-center gap-2">
-            <ObsidianSelect
-              value={accountFilter}
-              onChange={setAccountFilter}
-              options={accountOptions}
-              ariaLabel="Filter by account"
-            />
-
-            <ObsidianSelect
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={statusOptions}
-              ariaLabel="Filter by status"
-            />
-
-            <ObsidianSelect
-              value={strategyFilter}
-              onChange={setStrategyFilter}
-              options={strategyOptions}
-              ariaLabel="Filter by strategy"
-            />
-
-            <ObsidianSelect
-              value={tagFilter}
-              onChange={setTagFilter}
-              options={tagOptions}
-              ariaLabel="Filter by tag"
-            />
-          </div>
-
-          {/* Right: Trades N counter + Compact Toggle + Crisp White + Add Pill */}
-          <div className="ml-auto flex items-center gap-2 shrink-0">
-            <span className="text-xs text-zinc-400">
-              {t(lang, 'trades')}{' '}
-              <span className="font-num text-zinc-300 font-medium">{filteredTrades.length}</span>
-            </span>
-
-            <button
-              type="button"
-              onClick={toggleCompactCards}
-              aria-pressed={compactCards}
-              title={compactCards ? 'Switch to full cards' : 'Switch to compact cards'}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                compactCards
-                  ? 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
-                  : 'bg-[#1A1A20] border border-white/[0.12] text-zinc-400 hover:text-zinc-100 hover:border-white/[0.18]'
-              }`}
-            >
-              <Minimize2 className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Compact</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onRequestAddTrade(marketType)}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                isRiskLocked
-                  ? 'bg-[#1D1D22] text-zinc-500 opacity-60 hover:opacity-80'
-                  : 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
-              }`}
-            >
-              {isRiskLocked ? <Lock className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
-              {t(lang, 'add')}
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => onRequestAddTrade(marketType)}
+            title={marketType === 'FUTURE' ? 'Log Future Trade' : 'Log Spot Trade'}
+            aria-label="Add Trade"
+            className={`tap-press h-9 w-9 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              isRiskLocked
+                ? 'bg-[#1D1D22] text-zinc-500 opacity-60 hover:opacity-80'
+                : 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
+            }`}
+          >
+            {isRiskLocked ? <Lock className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
+          </button>
         </div>
-
-        {/* Collapsible Mobile Filter Dropdowns */}
-        {showMobileFilters && (
-          <div className="sm:hidden grid grid-cols-2 gap-2">
-            <ObsidianSelect
-              fullWidth
-              value={accountFilter}
-              onChange={setAccountFilter}
-              options={accountOptions}
-              ariaLabel="Filter by account"
-            />
-
-            <ObsidianSelect
-              fullWidth
-              value={statusFilter}
-              onChange={setStatusFilter}
-              options={statusOptions}
-              ariaLabel="Filter by status"
-            />
-
-            <ObsidianSelect
-              fullWidth
-              value={strategyFilter}
-              onChange={setStrategyFilter}
-              options={strategyOptions}
-              ariaLabel="Filter by strategy"
-            />
-
-            <ObsidianSelect
-              fullWidth
-              value={tagFilter}
-              onChange={setTagFilter}
-              options={tagOptions}
-              ariaLabel="Filter by tag"
-            />
-          </div>
-        )}
       </div>
 
       {/* 3-Column Bento Trade Card Grid */}
       {filteredTrades.length === 0 ? (
-        <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-10 text-center space-y-2">
-          <div className="text-sm font-medium text-zinc-300">
-            {marketTrades.length === 0 ? t(lang, 'noTradesYet') : t(lang, 'noMatchingTrades')}
-          </div>
-          <p className="text-xs text-zinc-500">
-            {marketTrades.length === 0
-              ? `Log your first ${marketType === 'FUTURE' ? 'Future' : 'Spot'} position to track discipline and R-multiples.`
-              : 'Try adjusting your search query or filters.'}
-          </p>
+        <div className="rounded-3xl bg-[#121217] border border-white/[0.08] px-6 py-12">
+          <EmptyStateCandles
+            title={
+              marketType === 'FUTURE' ? 'No Future Trades Found' : 'No Spot Trades Found'
+            }
+            subtitle={
+              marketTrades.length === 0
+                ? `Log your first ${marketType === 'FUTURE' ? 'Future' : 'Spot'} position to track discipline and R-multiples.`
+                : 'Try clearing filters or broadening the date range.'
+            }
+          />
         </div>
       ) : (
         <div
@@ -585,7 +796,7 @@ export function MarketTab({
             compactCards ? 'gap-3' : 'gap-4'
           }`}
         >
-          {filteredTrades.map((tr) => {
+          {filteredTrades.map((tr, idx) => {
             const latestMtm =
               tr.status === 'RUN' ? getLatestMtmForTrade(tr.id, data.mtmUpdates) : null;
             const tradePartials = data.partialExits.filter((p) => p.tradeId === tr.id);
@@ -602,10 +813,18 @@ export function MarketTab({
             const displayPct =
               tr.status === 'RUN' ? latestMtm?.unrealizedPnlPercent ?? 0 : tr.pnlPercent;
             const tags = parseTags(tr.tags);
+            const cardFlash = cardFlashDirs[tr.id];
 
             return (
-              <div
+              <motion.div
                 key={tr.id}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: 0.2,
+                  ease: obsidianEase,
+                  delay: Math.min(idx * 0.02, 0.22),
+                }}
                 role="button"
                 tabIndex={0}
                 onClick={() => onSelectTrade(tr.id)}
@@ -617,18 +836,18 @@ export function MarketTab({
                 }}
                 className={`rounded-2xl bg-[#15151A] border ${
                   tr.status === 'RUN'
-                    ? 'border-white/65 hover:border-white/90 shadow-[0_0_0_1px_rgba(255,255,255,0.08)]'
+                    ? 'run-card-breath border-white/65 hover:border-white/90 shadow-[0_0_0_1px_rgba(255,255,255,0.08)]'
                     : 'border-white/[0.09] hover:border-white/[0.15]'
                 } ${
-                  compactCards ? 'p-3' : 'p-4 flex flex-col justify-between gap-3'
-                } hover:bg-[#1A1A20] transition-colors cursor-pointer text-left`}
+                  compactCards ? 'p-3' : 'p-4'
+                } flex flex-col hover:bg-[#1A1A20] transition-all duration-200 ease-out motion-safe:hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.45)] cursor-pointer text-left`}
               >
                 {/* Tier 1: Header */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center min-w-0">
                       <span className="font-num font-bold text-base text-[#F4F4F5] truncate">
-                        {tr.pair}
+                        <PairLabel pair={tr.pair} />
                       </span>
                     </div>
 
@@ -675,13 +894,27 @@ export function MarketTab({
                             title={
                               tr.isBreakevenMoved ? 'SL already at breakeven' : 'Move SL to Entry'
                             }
-                            className={`inline-flex items-center leading-tight px-1.5 py-0.5 rounded-md font-num text-[10px] font-semibold transition-colors ${
+                            className={`tap-press inline-flex items-center leading-tight px-1.5 py-0.5 rounded-md font-num text-[10px] font-semibold transition-colors ${
                               tr.isBreakevenMoved
                                 ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 cursor-default'
                                 : 'bg-[#22222A] text-zinc-200 hover:bg-emerald-500/20 hover:text-emerald-300 border border-white/[0.10] cursor-pointer'
                             }`}
                           >
-                            {tr.isBreakevenMoved ? 'BEP ✓' : 'BEP'}
+                            <AnimatePresence initial={false} mode="wait">
+                              {tr.isBreakevenMoved ? (
+                                <motion.span
+                                  key="bep-checked-compact"
+                                  initial={{ scale: 0.75, opacity: 0 }}
+                                  animate={{ scale: 1, opacity: 1 }}
+                                  transition={{ type: 'spring', stiffness: 520, damping: 26 }}
+                                  className="inline-flex items-center"
+                                >
+                                  BEP ✓
+                                </motion.span>
+                              ) : (
+                                <span key="bep-idle-compact">BEP</span>
+                              )}
+                            </AnimatePresence>
                           </button>
                           <button
                             type="button"
@@ -691,7 +924,7 @@ export function MarketTab({
                               onSelectTrade(tr.id);
                             }}
                             title="Quick Close trade"
-                            className="inline-flex items-center leading-tight px-1.5 py-0.5 rounded-md border border-transparent font-num text-[10px] font-bold bg-[#F4F4F5] text-[#09090B] hover:bg-white transition-colors cursor-pointer"
+                            className="tap-press inline-flex items-center leading-tight px-1.5 py-0.5 rounded-md border border-transparent font-num text-[10px] font-bold bg-[#F4F4F5] text-[#09090B] hover:bg-white cursor-pointer"
                           >
                             Close
                           </button>
@@ -702,12 +935,20 @@ export function MarketTab({
 
                   <div className="text-right shrink-0">
                     <div
-                      className={`font-num text-base font-bold leading-tight ${
+                      className={`font-num text-base font-bold leading-tight rounded-md px-1 -mx-1 transition-opacity duration-200 ${
+                        syncingMtm && tr.status === 'RUN' ? 'opacity-60' : 'opacity-100'
+                      } ${
                         displayPnl > 0
                           ? 'text-emerald-400'
                           : displayPnl < 0
                           ? 'text-rose-400'
                           : 'text-zinc-300'
+                      } ${
+                        cardFlash === 'green'
+                          ? 'pnl-flash-green'
+                          : cardFlash === 'red'
+                          ? 'pnl-flash-red'
+                          : ''
                       }`}
                     >
                       {formatMoney(displayPnl, data.settings.displayCurrency, privacyMode, {
@@ -720,10 +961,19 @@ export function MarketTab({
                   </div>
                 </div>
 
-                {!compactCards && (
-                  <>
-                    {/* Tier 2: Metrics & Meta */}
-                    <div className="space-y-2">
+                <AnimatePresence initial={false}>
+                  {!compactCards && (
+                    <motion.div
+                      key="card-expanded-body"
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.18, ease: 'easeOut' }}
+                      className="overflow-hidden flex-1 flex flex-col justify-between"
+                    >
+                      <div className="pt-3 flex-1 flex flex-col justify-between gap-3">
+                        {/* Tier 2: Metrics & Meta */}
+                        <div className="space-y-2">
                       {/* Compact key prices */}
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-num text-xs text-zinc-400">
                         <span>
@@ -820,7 +1070,7 @@ export function MarketTab({
                               setPendingDetailAction('MTM');
                               onSelectTrade(tr.id);
                             }}
-                            className="px-2 py-1 rounded-lg bg-[#22222A] text-[11px] font-medium text-zinc-200 hover:bg-[#2B2B35] hover:text-white transition-colors cursor-pointer"
+                            className="tap-press px-2 py-1 rounded-lg bg-[#22222A] text-[11px] font-medium text-zinc-200 hover:bg-[#2B2B35] hover:text-white cursor-pointer"
                           >
                             MTM
                           </button>
@@ -828,7 +1078,7 @@ export function MarketTab({
                             type="button"
                             disabled={tr.isBreakevenMoved}
                             onClick={() => handleQuickBep(tr)}
-                            className={`px-2 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                            className={`tap-press px-2 py-1 rounded-lg text-[11px] font-medium transition-colors ${
                               tr.isBreakevenMoved
                                 ? 'bg-emerald-500/12 text-emerald-400/80 cursor-default'
                                 : 'bg-[#22222A] text-zinc-200 hover:bg-[#2B2B35] hover:text-white cursor-pointer'
@@ -837,7 +1087,21 @@ export function MarketTab({
                               tr.isBreakevenMoved ? 'SL already at breakeven' : 'Move SL to Entry'
                             }
                           >
-                            {tr.isBreakevenMoved ? 'BEP ✓' : 'BEP'}
+                            <AnimatePresence initial={false} mode="wait">
+                              {tr.isBreakevenMoved ? (
+                                <motion.span
+                                  key="bep-checked-normal"
+                                  initial={{ scale: 0.75, opacity: 0 }}
+                                  animate={{ scale: 1, opacity: 1 }}
+                                  transition={{ type: 'spring', stiffness: 520, damping: 26 }}
+                                  className="inline-flex items-center"
+                                >
+                                  BEP ✓
+                                </motion.span>
+                              ) : (
+                                <span key="bep-idle-normal">BEP</span>
+                              )}
+                            </AnimatePresence>
                           </button>
                           <button
                             type="button"
@@ -845,16 +1109,18 @@ export function MarketTab({
                               setPendingDetailAction('CLOSE');
                               onSelectTrade(tr.id);
                             }}
-                            className="px-2 py-1 rounded-lg bg-[#F4F4F5] text-[#09090B] text-[11px] font-semibold hover:bg-white transition-colors cursor-pointer"
+                            className="tap-press px-2 py-1 rounded-lg bg-[#F4F4F5] text-[#09090B] text-[11px] font-semibold hover:bg-white cursor-pointer"
                           >
                             Close
                           </button>
                         </div>
                       )}
                     </div>
-                  </>
-                )}
-              </div>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
             );
           })}
         </div>

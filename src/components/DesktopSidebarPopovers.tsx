@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Check,
   ChevronRight,
@@ -34,6 +35,7 @@ import {
 import { formatDateTime } from '../utils/format';
 import { t } from '../utils/i18n';
 import { JournalLogo } from './JournalLogo';
+import { obsidianSpring } from './MotionPrimitives';
 import type { CloudSyncControls } from './SettingsView';
 
 type PreferenceKey = 'LANGUAGE' | 'CURRENCY' | 'PRIVACY' | 'TIMEZONE';
@@ -82,8 +84,6 @@ export function DesktopSettingsMenuPopover({
       }
     };
   }, []);
-
-  if (!open) return null;
 
   const cancelCloseTimer = () => {
     if (closeTimerRef.current) {
@@ -236,12 +236,20 @@ export function DesktopSettingsMenuPopover({
   ];
 
   return (
-    <div
-      ref={popoverRef}
-      role="menu"
-      aria-label="Settings menu"
-      className="hidden md:block fixed bottom-3 left-[236px] z-50 w-[264px] max-h-[calc(100vh-24px)] rounded-2xl bg-[#16161B] border border-white/[0.12] shadow-2xl shadow-black/70 p-2 select-none"
-    >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="desktop-settings-popover"
+          ref={popoverRef}
+          role="menu"
+          aria-label="Settings menu"
+          initial={{ opacity: 0, scale: 0.96, y: 6 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.97, y: 4 }}
+          transition={obsidianSpring}
+          style={{ transformOrigin: 'bottom left' }}
+          className="hidden md:block fixed bottom-3 left-[236px] z-50 w-[264px] max-h-[calc(100vh-24px)] rounded-2xl bg-[#16161B] border border-white/[0.12] shadow-2xl shadow-black/70 p-2 select-none"
+        >
       {/* Trading & AI */}
       <div className="space-y-0.5" onMouseEnter={() => setActivePref(null)}>
         <div className="px-2.5 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500">
@@ -313,39 +321,49 @@ export function DesktopSettingsMenuPopover({
               </button>
 
               {/* Cascading Flyout Submenu aligned vertically centered on this row */}
-              {isFlyoutOpen && (
-                <div
-                  className="absolute left-full top-1/2 -translate-y-1/2 pl-1.5 z-[60]"
-                  onMouseEnter={cancelCloseTimer}
-                  onMouseLeave={scheduleClosePref}
-                >
-                  <div
-                    role="menu"
-                    aria-label={`${pref.label} options`}
-                    className="min-w-[168px] rounded-2xl bg-[#1B1B22] border border-white/[0.12] shadow-2xl shadow-black/75 p-1.5 space-y-0.5"
-                  >
-                    {pref.options.map((opt) => (
-                      <button
-                        key={opt.label}
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={opt.selected}
-                        onClick={opt.onSelect}
-                        className={`w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-xl text-xs transition-colors cursor-pointer ${
-                          opt.selected
-                            ? 'bg-white/[0.08] text-white font-semibold'
-                            : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white font-medium'
-                        }`}
+              <div className="absolute left-full top-1/2 -translate-y-1/2 pl-1.5 z-[60] pointer-events-none">
+                <AnimatePresence>
+                  {isFlyoutOpen && (
+                    <motion.div
+                      key={`pref-flyout-${pref.key}`}
+                      initial={{ opacity: 0, x: -6, scale: 0.97 }}
+                      animate={{ opacity: 1, x: 0, scale: 1 }}
+                      exit={{ opacity: 0, x: -4, scale: 0.98 }}
+                      transition={obsidianSpring}
+                      style={{ transformOrigin: 'left center' }}
+                      onMouseEnter={cancelCloseTimer}
+                      onMouseLeave={scheduleClosePref}
+                      className="pointer-events-auto"
+                    >
+                      <div
+                        role="menu"
+                        aria-label={`${pref.label} options`}
+                        className="min-w-[168px] rounded-2xl bg-[#1B1B22] border border-white/[0.12] shadow-2xl shadow-black/75 p-1.5 space-y-0.5"
                       >
-                        <span className="whitespace-nowrap">{opt.label}</span>
-                        {opt.selected && (
-                          <Check className="h-3.5 w-3.5 text-[#F4F4F5] shrink-0" />
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
+                        {pref.options.map((opt) => (
+                          <button
+                            key={opt.label}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={opt.selected}
+                            onClick={opt.onSelect}
+                            className={`w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-xl text-xs transition-colors cursor-pointer ${
+                              opt.selected
+                                ? 'bg-white/[0.08] text-white font-semibold'
+                                : 'text-zinc-300 hover:bg-white/[0.06] hover:text-white font-medium'
+                            }`}
+                          >
+                            <span className="whitespace-nowrap">{opt.label}</span>
+                            {opt.selected && (
+                              <Check className="h-3.5 w-3.5 text-[#F4F4F5] shrink-0" />
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
             </div>
           );
         })}
@@ -380,7 +398,9 @@ export function DesktopSettingsMenuPopover({
           );
         })}
       </div>
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }
 
@@ -406,8 +426,6 @@ export function DesktopAccountPopover({
     }
   }, [open]);
 
-  if (!open) return null;
-
   const handleSignInClick = async () => {
     setAuthBusy(true);
     setLocalError(null);
@@ -426,12 +444,20 @@ export function DesktopAccountPopover({
   const displayedError = localError || cloudSync.syncError;
 
   return (
-    <div
-      ref={popoverRef}
-      role="dialog"
-      aria-label="Account and Cloud Sync"
-      className="hidden md:block fixed bottom-[66px] left-3 z-50 w-[264px] rounded-2xl bg-[#16161B] border border-white/[0.12] shadow-2xl shadow-black/70 p-3.5 space-y-3"
-    >
+    <AnimatePresence>
+      {open && (
+        <motion.div
+          key="desktop-account-popover"
+          ref={popoverRef}
+          role="dialog"
+          aria-label="Account and Cloud Sync"
+          initial={{ opacity: 0, scale: 0.96, y: 6 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.97, y: 4 }}
+          transition={obsidianSpring}
+          style={{ transformOrigin: 'bottom left' }}
+          className="hidden md:block fixed bottom-[66px] left-3 z-50 w-[264px] rounded-2xl bg-[#16161B] border border-white/[0.12] shadow-2xl shadow-black/70 p-3.5 space-y-3"
+        >
       {cloudSync.user ? (
         <>
           {/* Profile header */}
@@ -580,6 +606,8 @@ export function DesktopAccountPopover({
           </button>
         </div>
       )}
-    </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

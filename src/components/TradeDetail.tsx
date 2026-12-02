@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Activity,
   AlertCircle,
@@ -33,6 +34,9 @@ import { formatRuleCheckLabel } from '../utils/i18n';
 import { fetchLivePrice } from '../utils/livePrices';
 import { uid } from '../utils/storage';
 import { AiCoachModal } from './AiCoachModal';
+import { EmptyStateCandles } from './EmptyStateCandles';
+import { BentoEnter, obsidianEase, obsidianSpring } from './MotionPrimitives';
+import { PairLabel } from './PairLabel';
 import { TradeNumberBadge } from './TradeNumberBadge';
 
 interface TradeDetailProps {
@@ -64,6 +68,7 @@ export function TradeDetail({
   const [aiReviewOpen, setAiReviewOpen] = useState(false);
   const [chartTab, setChartTab] = useState<'BEFORE' | 'AFTER' | 'SPLIT'>('BEFORE');
   const [splitPos, setSplitPos] = useState(50);
+  const [hoveredMtmId, setHoveredMtmId] = useState<string | null>(null);
 
   // MTM state
   const [mtmPrice, setMtmPrice] = useState('');
@@ -361,6 +366,11 @@ export function TradeDetail({
     return { w, h, points, zeroY, pathD, isPositive: lastVal >= 0 };
   }, [tradeMtms]);
 
+  const hoveredMtm = useMemo(
+    () => (hoveredMtmId ? tradeMtms.find((m) => m.id === hoveredMtmId) ?? null : null),
+    [hoveredMtmId, tradeMtms]
+  );
+
   const displayedPnl =
     trade.status === 'RUN' ? (latestMtm?.unrealizedPnlDollar ?? 0) + priorRealizedPartials : trade.pnlDollar;
   const displayedR =
@@ -393,13 +403,15 @@ export function TradeDetail({
       </div>
 
       {/* Compact Single-Row Hero Strip */}
-      <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] px-5 py-3.5">
+      <BentoEnter delay={0} className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] px-5 py-3.5">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
           {/* Left Identity */}
           <div className="min-w-0 order-1">
             <div className="flex items-center gap-2 flex-wrap">
               <TradeNumberBadge number={trade.tradeNumber} size="sm" />
-              <h1 className="font-num text-xl font-bold text-[#F4F4F5] leading-tight">{trade.pair}</h1>
+              <h1 className="font-num text-xl font-bold text-[#F4F4F5] leading-tight">
+                <PairLabel pair={trade.pair} />
+              </h1>
               <span
                 className={`text-xs font-semibold ${
                   trade.side === 'LONG' ? 'text-emerald-400' : 'text-rose-400'
@@ -530,14 +542,14 @@ export function TradeDetail({
             </div>
           </div>
         </div>
-      </div>
+      </BentoEnter>
 
       {/* Main 12-Column Zero-Scroll Desktop Bento Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-stretch">
         {/* Left Column (7 cols) */}
         <div className="lg:col-span-7 flex flex-col gap-3.5 min-w-0">
           {/* Setup Metrics Grid */}
-          <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-4">
+          <BentoEnter delay={0.03} className="rounded-3xl bg-[#141419] border border-white/[0.09] p-4">
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-sm font-semibold text-[#F4F4F5]">Setup Metrics</h2>
               {trade.status === 'RUN' && (
@@ -597,19 +609,45 @@ export function TradeDetail({
                 </div>
               </div>
             </div>
-          </div>
+          </BentoEnter>
 
           {/* Middle Split Row: MTM (7 cols) + Partial TP (5 cols) */}
           <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
             {/* Mark-to-Market (MTM) */}
-            <div className="md:col-span-7 rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-4 flex flex-col gap-2.5 min-w-0">
+            <BentoEnter
+              delay={0.06}
+              className="md:col-span-7 rounded-3xl bg-[#141419] border border-white/[0.09] p-4 flex flex-col gap-2.5 min-w-0"
+            >
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[#F4F4F5]">Mark-to-Market (MTM)</h2>
-                <span className="font-num text-xs text-zinc-500 shrink-0">{tradeMtms.length} snapshots</span>
+                {hoveredMtm ? (
+                  <span className="font-num text-xs shrink-0 flex items-center gap-1.5">
+                    <span className="text-zinc-400">Mark {formatPrice(hoveredMtm.markPrice)}</span>
+                    <span className="text-zinc-600">·</span>
+                    <span
+                      className={
+                        hoveredMtm.unrealizedPnlDollar >= 0
+                          ? 'text-emerald-400 font-semibold'
+                          : 'text-rose-400 font-semibold'
+                      }
+                    >
+                      {formatMoney(
+                        hoveredMtm.unrealizedPnlDollar,
+                        data.settings.displayCurrency,
+                        privacyMode,
+                        { signed: true }
+                      )}
+                    </span>
+                  </span>
+                ) : (
+                  <span className="font-num text-xs text-zinc-500 shrink-0">
+                    {tradeMtms.length} snapshots
+                  </span>
+                )}
               </div>
 
               {mtmChart ? (
-                <div className="rounded-2xl bg-[#111116] border border-white/[0.08] p-2.5">
+                <div className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] p-2.5">
                   <svg viewBox={`0 0 ${mtmChart.w} ${mtmChart.h}`} className="w-full h-28 overflow-visible">
                     <line
                       x1="12"
@@ -619,34 +657,70 @@ export function TradeDetail({
                       stroke="rgba(255,255,255,0.12)"
                       strokeDasharray="3 3"
                     />
-                    <path
+                    <motion.path
+                      key={`mtm-path-${trade.id}-${tradeMtms.length}`}
                       d={mtmChart.pathD}
                       fill="none"
                       stroke={mtmChart.isPositive ? '#10B981' : '#F43F5E'}
                       strokeWidth="2.5"
                       strokeLinecap="round"
                       strokeLinejoin="round"
+                      initial={{ pathLength: 0 }}
+                      animate={{ pathLength: 1 }}
+                      transition={{ duration: 0.55, ease: 'easeOut' }}
                     />
-                    {mtmChart.points.map((pt) => (
-                      <circle
+                    {mtmChart.points.map((pt, idx) => (
+                      <g
                         key={pt.m.id}
-                        cx={pt.x}
-                        cy={pt.y}
-                        r="4"
-                        fill={pt.m.unrealizedPnlDollar >= 0 ? '#10B981' : '#F43F5E'}
-                        stroke="#111116"
-                        strokeWidth="2"
-                      />
+                        className="group cursor-pointer"
+                        onMouseEnter={() => setHoveredMtmId(pt.m.id)}
+                        onMouseLeave={() =>
+                          setHoveredMtmId((prev) => (prev === pt.m.id ? null : prev))
+                        }
+                      >
+                        <title>
+                          {`Mark ${formatPrice(pt.m.markPrice)} · ${formatMoney(
+                            pt.m.unrealizedPnlDollar,
+                            data.settings.displayCurrency,
+                            privacyMode,
+                            { signed: true }
+                          )} (${formatR(pt.m.unrealizedPnlR)})`}
+                        </title>
+                        <circle cx={pt.x} cy={pt.y} r="10" fill="transparent" />
+                        <motion.circle
+                          cx={pt.x}
+                          cy={pt.y}
+                          r="4"
+                          fill={pt.m.unrealizedPnlDollar >= 0 ? '#10B981' : '#F43F5E'}
+                          stroke="#0D0D11"
+                          strokeWidth="2"
+                          style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
+                          className="transition-transform duration-150 motion-safe:group-hover:scale-125"
+                          initial={{ opacity: 0 }}
+                          animate={{ opacity: 1 }}
+                          transition={{
+                            duration: 0.22,
+                            delay: 0.18 + Math.min(idx * 0.04, 0.32),
+                            ease: obsidianEase,
+                          }}
+                        />
+                      </g>
                     ))}
                   </svg>
                 </div>
               ) : (
-                <div className="rounded-2xl bg-[#111116] border border-white/[0.08] px-3 py-4 text-center">
-                  <p className="text-xs text-zinc-500">
-                    {tradeMtms.length === 1
-                      ? 'Log one more MTM snapshot to plot the unrealized PnL trajectory.'
-                      : 'No MTM updates recorded yet.'}
-                  </p>
+                <div className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] px-4 py-5">
+                  <EmptyStateCandles
+                    compact
+                    title={
+                      tradeMtms.length === 1 ? 'Need One More Snapshot' : 'No MTM Data Found'
+                    }
+                    subtitle={
+                      tradeMtms.length === 1
+                        ? 'Log one more MTM snapshot to plot the unrealized PnL trajectory.'
+                        : 'No MTM updates recorded yet.'
+                    }
+                  />
                 </div>
               )}
 
@@ -679,10 +753,13 @@ export function TradeDetail({
                   ))}
                 </div>
               )}
-            </div>
+            </BentoEnter>
 
             {/* Partial TP Scale-Outs */}
-            <div className="md:col-span-5 rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-4 flex flex-col gap-2.5 min-w-0">
+            <BentoEnter
+              delay={0.08}
+              className="md:col-span-5 rounded-3xl bg-[#141419] border border-white/[0.09] p-4 flex flex-col gap-2.5 min-w-0"
+            >
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[#F4F4F5]">Partial TP</h2>
                 <span className="font-num text-xs text-zinc-500 shrink-0">
@@ -691,8 +768,12 @@ export function TradeDetail({
               </div>
 
               {tradePartials.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center rounded-2xl bg-[#111116] border border-white/[0.08] p-4 text-center">
-                  <p className="text-xs text-zinc-500">No partial exits logged for this position.</p>
+                <div className="flex-1 flex items-center justify-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] p-4">
+                  <EmptyStateCandles
+                    compact
+                    title="No Partial Exits Found"
+                    subtitle="No partial exits logged for this position."
+                  />
                 </div>
               ) : (
                 <div className="max-h-[235px] overflow-y-auto obsidian-scroll divide-y divide-white/[0.06] pr-1">
@@ -724,11 +805,14 @@ export function TradeDetail({
                   ))}
                 </div>
               )}
-            </div>
+            </BentoEnter>
           </div>
 
           {/* Psychology & Notes */}
-          <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <BentoEnter
+            delay={0.1}
+            className="rounded-3xl bg-[#141419] border border-white/[0.09] p-4 grid grid-cols-1 sm:grid-cols-2 gap-4"
+          >
             <div className="space-y-2">
               <div className="text-xs font-semibold text-zinc-400">Before Execution</div>
               <div className="text-xs text-zinc-300 leading-relaxed">
@@ -776,12 +860,15 @@ export function TradeDetail({
                 </div>
               </div>
             </div>
-          </div>
+          </BentoEnter>
         </div>
 
         {/* Right Column (5 cols): Full-Height Chart Comparison */}
         <div className="lg:col-span-5 flex flex-col min-w-0">
-          <div className="rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-4 flex-1 flex flex-col gap-3">
+          <BentoEnter
+            delay={0.12}
+            className="rounded-3xl bg-[#141419] border border-white/[0.09] p-4 flex-1 flex flex-col gap-3"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h2 className="text-sm font-semibold text-[#F4F4F5]">Chart Comparison</h2>
@@ -813,11 +900,20 @@ export function TradeDetail({
                       key={m}
                       type="button"
                       onClick={() => setChartTab(m)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
-                        chartTab === m ? 'bg-[#F4F4F5] text-[#09090B]' : 'text-zinc-400 hover:text-zinc-200'
+                      className={`relative px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors cursor-pointer ${
+                        chartTab === m ? 'text-[#09090B]' : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      {m === 'BEFORE' ? 'Before' : m === 'AFTER' ? 'After' : 'Split'}
+                      {chartTab === m && (
+                        <motion.div
+                          layoutId="detail-chart-tab"
+                          transition={obsidianSpring}
+                          className="absolute inset-0 rounded-full bg-[#F4F4F5]"
+                        />
+                      )}
+                      <span className="relative z-10">
+                        {m === 'BEFORE' ? 'Before' : m === 'AFTER' ? 'After' : 'Split'}
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -825,17 +921,23 @@ export function TradeDetail({
             </div>
 
             {!hasCharts ? (
-              <div className="flex-1 min-h-[260px] flex items-center justify-center rounded-2xl bg-[#111116] border border-white/[0.08] p-6 text-center">
-                <p className="text-xs text-zinc-500">
-                  No chart screenshots attached. Click <span className="text-zinc-300">Edit</span> to upload Before &amp; After charts.
-                </p>
+              <div className="flex-1 min-h-[260px] flex items-center justify-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] p-6">
+                <EmptyStateCandles
+                  title="No Chart Screenshots Found"
+                  subtitle={
+                    <>
+                      Click <span className="text-zinc-300">Edit</span> to upload Before &amp; After
+                      charts.
+                    </>
+                  }
+                />
               </div>
             ) : chartTab === 'SPLIT' && trade.screenshotPath && trade.afterScreenshotPath ? (
               <div className="flex-1 min-h-[260px] flex flex-col gap-2.5">
-                <div className="relative flex-1 min-h-[220px] w-full rounded-2xl overflow-hidden bg-[#111116] border border-white/[0.08] select-none">
+                <div className="relative flex-1 min-h-[220px] w-full rounded-2xl overflow-hidden bg-[#0D0D11] border border-white/[0.06] select-none">
                   <img
-                    src={trade.afterScreenshotPath}
-                    alt="After trade chart"
+                    src={trade.screenshotPath}
+                    alt="Before trade chart"
                     referrerPolicy="no-referrer"
                     className="absolute inset-0 w-full h-full object-contain"
                   />
@@ -844,21 +946,21 @@ export function TradeDetail({
                     style={{ clipPath: `inset(0 ${100 - splitPos}% 0 0)` }}
                   >
                     <img
-                      src={trade.screenshotPath}
-                      alt="Before trade chart"
+                      src={trade.afterScreenshotPath}
+                      alt="After trade chart"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-contain"
                     />
                   </div>
                   <div
-                    className="absolute top-0 bottom-0 w-0.5 bg-[#F4F4F5]"
+                    className="absolute top-0 bottom-0 w-0.5 bg-[#F4F4F5] pointer-events-none"
                     style={{ left: `${splitPos}%` }}
                   />
                   <span className="absolute top-3 left-3 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold text-zinc-200">
-                    Before
+                    After
                   </span>
                   <span className="absolute top-3 right-3 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold text-zinc-200">
-                    After
+                    Before
                   </span>
                 </div>
                 <input
@@ -872,7 +974,7 @@ export function TradeDetail({
                 />
               </div>
             ) : (
-              <div className="flex-1 min-h-[260px] flex items-center justify-center rounded-2xl bg-[#111116] border border-white/[0.08] overflow-hidden p-2">
+              <div className="flex-1 min-h-[260px] flex items-center justify-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] overflow-hidden p-4">
                 {chartTab === 'BEFORE' ? (
                   trade.screenshotPath ? (
                     <img
@@ -882,7 +984,11 @@ export function TradeDetail({
                       className="w-full h-full max-h-[420px] object-contain"
                     />
                   ) : (
-                    <span className="text-xs text-zinc-500">No Before screenshot uploaded</span>
+                    <EmptyStateCandles
+                      compact
+                      title="No Before Chart Found"
+                      subtitle="Upload a Before screenshot in Edit."
+                    />
                   )
                 ) : chartTab === 'AFTER' ? (
                   trade.afterScreenshotPath ? (
@@ -893,16 +999,22 @@ export function TradeDetail({
                       className="w-full h-full max-h-[420px] object-contain"
                     />
                   ) : (
-                    <span className="text-xs text-zinc-500">No After screenshot uploaded</span>
+                    <EmptyStateCandles
+                      compact
+                      title="No After Chart Found"
+                      subtitle="Upload an After screenshot in Edit."
+                    />
                   )
                 ) : (
-                  <span className="text-xs text-zinc-500 text-center px-4">
-                    Upload both Before &amp; After screenshots to use Split view
-                  </span>
+                  <EmptyStateCandles
+                    compact
+                    title="Split View Unavailable"
+                    subtitle="Upload both Before & After screenshots to compare."
+                  />
                 )}
               </div>
             )}
-          </div>
+          </BentoEnter>
         </div>
       </div>
 
@@ -1188,7 +1300,7 @@ export function TradeDetail({
               <span>?</span>
             </h3>
             <p className="text-xs text-zinc-400">
-              This will permanently remove {trade.pair} along with its MTM snapshots and partial exit history.
+              This will permanently remove <PairLabel pair={trade.pair} /> along with its MTM snapshots and partial exit history.
             </p>
             <div className="flex gap-2.5">
               <button
@@ -1216,7 +1328,9 @@ export function TradeDetail({
           <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
             <span className="shrink-0">AI Trade Review ·</span>
             <TradeNumberBadge number={trade.tradeNumber} size="sm" />
-            <span className="truncate">{trade.pair}</span>
+            <span className="truncate">
+              <PairLabel pair={trade.pair} />
+            </span>
           </span>
         }
         subtitle={`${trade.marketType} ${trade.side} · ${trade.status}`}

@@ -2,6 +2,7 @@ import {
   Account,
   CapitalTransaction,
   JournalDataV9,
+  MarketType,
   MtmUpdate,
   PartialExit,
   RiskBreach,
@@ -363,4 +364,55 @@ export function getTradingSession(timestampMillis: number, tz: SessionTimezone):
   if (utcHour >= 8 && utcHour < 13) return 'London';
   if (utcHour >= 13 && utcHour < 20) return 'New York';
   return 'Late / Off-Session';
+}
+
+export function normalizePairForMarket(pair: string, marketType: MarketType): string {
+  const cleaned = pair.trim().toUpperCase();
+  if (!cleaned) return '';
+  const base = cleaned
+    .replace(/\.P$/i, '')
+    .replace(/[/\-_]?PERP$/i, '')
+    .replace(/[/\-_]?USDT$/i, '')
+    .replace(/[^A-Z0-9]/g, '');
+
+  if (!base) return '';
+  return marketType === 'FUTURE' ? `${base}USDT.P` : `${base}USDT`;
+}
+
+export function getRecommendedPairs(trades: Trade[], marketType: MarketType): string[] {
+  const defaults =
+    marketType === 'FUTURE'
+      ? ['BTCUSDT.P', 'ETHUSDT.P', 'SOLUSDT.P']
+      : ['BTCUSDT', 'ETHUSDT', 'SOLUSDT'];
+
+  const stats = new Map<string, { count: number; latestOpenTime: number }>();
+
+  for (const tr of trades) {
+    if (tr.isDummy || tr.marketType !== marketType) continue;
+    const normalized = normalizePairForMarket(tr.pair, marketType);
+    if (!normalized) continue;
+    const prev = stats.get(normalized);
+    if (prev) {
+      prev.count += 1;
+      if (tr.openTimeMillis > prev.latestOpenTime) {
+        prev.latestOpenTime = tr.openTimeMillis;
+      }
+    } else {
+      stats.set(normalized, { count: 1, latestOpenTime: tr.openTimeMillis });
+    }
+  }
+
+  const ranked = Array.from(stats.entries())
+    .sort((a, b) => b[1].count - a[1].count || b[1].latestOpenTime - a[1].latestOpenTime)
+    .map(([pair]) => pair)
+    .slice(0, 3);
+
+  for (const fallback of defaults) {
+    if (ranked.length >= 3) break;
+    if (!ranked.includes(fallback)) {
+      ranked.push(fallback);
+    }
+  }
+
+  return ranked;
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   BarChart3,
   CandlestickChart,
@@ -18,6 +19,7 @@ import {
 } from './components/DesktopSidebarPopovers';
 import { JournalLogo } from './components/JournalLogo';
 import { MarketTab } from './components/MarketTab';
+import { obsidianEase, obsidianSpring } from './components/MotionPrimitives';
 import { RecapTab } from './components/RecapTab';
 import { RiskLockModal } from './components/RiskLockModal';
 import { RulesTab } from './components/RulesTab';
@@ -476,6 +478,7 @@ export default function App() {
   const showScalpShortcut = data.settings.showScalpShortcut !== false;
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-screen bg-[#09090B] text-[#F4F4F5] flex">
       {/* Desktop Left Sidebar (EXACTLY 4 tabs + ScalpTrade — ALWAYS visible on desktop) */}
       <aside className="hidden md:flex md:flex-col md:w-[228px] md:shrink-0 md:fixed md:inset-y-0 md:left-0 bg-[#141418] border-r border-white/[0.10] px-3 py-5 z-30">
@@ -487,7 +490,18 @@ export default function App() {
               Journal
             </div>
             <div className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#1C1C23] border border-white/[0.10] font-num text-xs font-semibold text-zinc-200">
-              {formattedBalance}
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span
+                  key={privacyMode ? 'masked' : 'visible'}
+                  initial={{ filter: 'blur(4px)', opacity: 0 }}
+                  animate={{ filter: 'blur(0px)', opacity: 1 }}
+                  exit={{ filter: 'blur(4px)', opacity: 0 }}
+                  transition={{ duration: 0.16, ease: obsidianEase }}
+                  className="inline-block privacy-blur-transition"
+                >
+                  {formattedBalance}
+                </motion.span>
+              </AnimatePresence>
             </div>
           </div>
         </div>
@@ -497,27 +511,45 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleSelectMainTab('RULES')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+            className={`relative w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer border border-transparent ${
               activeTab === 'RULES' && settingsSubPage === null
-                ? 'bg-[#23232B] text-white border border-white/[0.10]'
-                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
+                ? 'text-white'
+                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
             }`}
           >
-            <CheckSquare className="h-4 w-4 shrink-0" />
-            <span>{t(lang, 'rules')}</span>
+            {activeTab === 'RULES' && settingsSubPage === null && (
+              <motion.div
+                layoutId="sidebar-active-pill"
+                transition={obsidianSpring}
+                className="absolute inset-0 z-0 pointer-events-none rounded-xl bg-[#23232B] border border-white/[0.10]"
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-2.5">
+              <CheckSquare className="h-4 w-4 shrink-0" />
+              <span>{t(lang, 'rules')}</span>
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => handleSelectMainTab('FUTURE')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+            className={`relative w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer border border-transparent ${
               activeTab === 'FUTURE' && settingsSubPage === null
-                ? 'bg-[#23232B] text-white border border-white/[0.10]'
-                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
+                ? 'text-white'
+                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
             }`}
           >
-            <CandlestickChart className="h-4 w-4 shrink-0" />
-            <span>{t(lang, 'future')}</span>
+            {activeTab === 'FUTURE' && settingsSubPage === null && (
+              <motion.div
+                layoutId="sidebar-active-pill"
+                transition={obsidianSpring}
+                className="absolute inset-0 z-0 pointer-events-none rounded-xl bg-[#23232B] border border-white/[0.10]"
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-2.5">
+              <CandlestickChart className="h-4 w-4 shrink-0" />
+              <span>{t(lang, 'future')}</span>
+            </span>
           </button>
 
           {/* Center ScalpTrade Action */}
@@ -526,7 +558,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleOpenScalp}
-                className={`w-full flex items-center justify-start gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
+                className={`relative z-20 tap-press w-full flex items-center justify-start gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold cursor-pointer ${
                   futureLocked
                     ? 'bg-[#1D1D22] text-zinc-500 opacity-65'
                     : 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
@@ -541,27 +573,45 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleSelectMainTab('SPOT')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+            className={`relative w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer border border-transparent ${
               activeTab === 'SPOT' && settingsSubPage === null
-                ? 'bg-[#23232B] text-white border border-white/[0.10]'
-                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
+                ? 'text-white'
+                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
             }`}
           >
-            <Coins className="h-4 w-4 shrink-0" />
-            <span>{t(lang, 'spot')}</span>
+            {activeTab === 'SPOT' && settingsSubPage === null && (
+              <motion.div
+                layoutId="sidebar-active-pill"
+                transition={obsidianSpring}
+                className="absolute inset-0 z-0 pointer-events-none rounded-xl bg-[#23232B] border border-white/[0.10]"
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-2.5">
+              <Coins className="h-4 w-4 shrink-0" />
+              <span>{t(lang, 'spot')}</span>
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => handleSelectMainTab('RECAP')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+            className={`relative w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer border border-transparent ${
               activeTab === 'RECAP' && settingsSubPage === null
-                ? 'bg-[#23232B] text-white border border-white/[0.10]'
-                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06] border border-transparent'
+                ? 'text-white'
+                : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
             }`}
           >
-            <BarChart3 className="h-4 w-4 shrink-0" />
-            <span>{t(lang, 'recap')}</span>
+            {activeTab === 'RECAP' && settingsSubPage === null && (
+              <motion.div
+                layoutId="sidebar-active-pill"
+                transition={obsidianSpring}
+                className="absolute inset-0 z-0 pointer-events-none rounded-xl bg-[#23232B] border border-white/[0.10]"
+              />
+            )}
+            <span className="relative z-10 flex items-center gap-2.5">
+              <BarChart3 className="h-4 w-4 shrink-0" />
+              <span>{t(lang, 'recap')}</span>
+            </span>
           </button>
         </nav>
 
@@ -577,7 +627,7 @@ export default function App() {
               }}
               aria-expanded={accountPopoverOpen}
               aria-haspopup="dialog"
-              className={`flex items-center gap-2 flex-1 min-w-0 text-left rounded-lg px-1 py-0.5 -mx-1 transition-colors cursor-pointer ${
+              className={`tap-press flex items-center gap-2 flex-1 min-w-0 text-left rounded-lg px-1 py-0.5 -mx-1 cursor-pointer ${
                 accountPopoverOpen ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]'
               }`}
               title={authUser ? 'Account & Cloud Sync' : 'Sign in & Cloud Sync'}
@@ -638,7 +688,7 @@ export default function App() {
                   e.stopPropagation();
                   togglePrivacy();
                 }}
-                className={`p-1 rounded-lg transition cursor-pointer ${
+                className={`tap-press p-1 rounded-lg cursor-pointer ${
                   privacyMode
                     ? 'text-[#F4F4F5] bg-white/[0.08] hover:bg-white/[0.12]'
                     : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]'
@@ -647,7 +697,18 @@ export default function App() {
                 aria-pressed={privacyMode}
                 title={privacyMode ? 'Show balances' : 'Hide balances'}
               >
-                {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={privacyMode ? 'eye-off' : 'eye-on'}
+                    initial={{ scale: 0.75, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.75, opacity: 0 }}
+                    transition={{ duration: 0.16, ease: obsidianEase }}
+                    className="flex items-center justify-center"
+                  >
+                    {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </motion.span>
+                </AnimatePresence>
               </button>
 
               <button
@@ -660,7 +721,7 @@ export default function App() {
                 }}
                 aria-expanded={settingsMenuOpen}
                 aria-haspopup="menu"
-                className={`p-1 rounded-lg transition cursor-pointer ${
+                className={`tap-press p-1 rounded-lg cursor-pointer ${
                   settingsMenuOpen || settingsSubPage !== null
                     ? 'text-[#F4F4F5] bg-white/[0.10] hover:bg-white/[0.14]'
                     : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]'
@@ -692,7 +753,18 @@ export default function App() {
                   Journal
                 </div>
                 <div className="inline-block mt-1 px-2 py-0.5 rounded-full bg-[#1D1D22] font-num text-[11px] font-semibold text-zinc-200 leading-tight">
-                  {formattedBalance}
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.span
+                      key={privacyMode ? 'masked' : 'visible'}
+                      initial={{ filter: 'blur(4px)', opacity: 0 }}
+                      animate={{ filter: 'blur(0px)', opacity: 1 }}
+                      exit={{ filter: 'blur(4px)', opacity: 0 }}
+                      transition={{ duration: 0.16, ease: obsidianEase }}
+                      className="inline-block privacy-blur-transition"
+                    >
+                      {formattedBalance}
+                    </motion.span>
+                  </AnimatePresence>
                 </div>
               </div>
             </div>
@@ -702,7 +774,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={togglePrivacy}
-                className={`p-2.5 rounded-full transition-colors cursor-pointer ${
+                className={`tap-press p-2.5 rounded-full cursor-pointer ${
                   privacyMode
                     ? 'bg-[#F4F4F5] text-[#09090B]'
                     : 'bg-[#1D1D22] text-zinc-300 hover:text-white'
@@ -710,7 +782,18 @@ export default function App() {
                 aria-label="Toggle Privacy Mode"
                 title={t(lang, 'privacyMode')}
               >
-                {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                <AnimatePresence mode="wait" initial={false}>
+                  <motion.span
+                    key={privacyMode ? 'eye-off' : 'eye-on'}
+                    initial={{ scale: 0.75, opacity: 0 }}
+                    animate={{ scale: 1, opacity: 1 }}
+                    exit={{ scale: 0.75, opacity: 0 }}
+                    transition={{ duration: 0.16, ease: obsidianEase }}
+                    className="flex items-center justify-center"
+                  >
+                    {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </motion.span>
+                </AnimatePresence>
               </button>
 
               <button
@@ -719,7 +802,7 @@ export default function App() {
                   setOpenedSettingsFromHome(true);
                   setSettingsSubPage('HOME');
                 }}
-                className="p-2.5 rounded-full bg-[#1D1D22] text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                className="tap-press p-2.5 rounded-full bg-[#1D1D22] text-zinc-300 hover:text-white cursor-pointer"
                 aria-label="Open Settings"
                 title={t(lang, 'settings')}
               >
@@ -738,86 +821,96 @@ export default function App() {
           }`}
         >
           <div className="w-full max-w-[1600px] mx-auto px-4 md:px-6">
-            {settingsSubPage !== null ? (
-              <SettingsView
-                data={data}
-                initialSubPage={settingsSubPage}
-                privacyMode={privacyMode}
-                nowMillis={nowMillis}
-                cloudSync={cloudSyncControls}
-                embedded
-                openedFromHome={openedSettingsFromHome}
-                onTogglePrivacy={togglePrivacy}
-                onBack={() => setSettingsSubPage(null)}
-                onUpdateData={updateData}
-              />
-            ) : (
-              <>
-                {activeTab === 'RULES' && (
-                  <RulesTab
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={settingsSubPage !== null ? `settings-${settingsSubPage}` : `tab-${activeTab}`}
+                initial={{ opacity: 0, y: 5 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -3 }}
+                transition={{ duration: 0.16, ease: obsidianEase }}
+              >
+                {settingsSubPage !== null ? (
+                  <SettingsView
                     data={data}
-                    riskStatus={riskStatus}
+                    initialSubPage={settingsSubPage}
                     privacyMode={privacyMode}
-                    onUpdateData={updateData}
-                    onOpenRiskLimitSettings={() => {
-                      setOpenedSettingsFromHome(false);
-                      setSettingsSubPage('RISK_LIMIT');
-                    }}
-                    onLogTradeFromChecklist={handleLogTradeFromChecklist}
-                  />
-                )}
-
-                {activeTab === 'FUTURE' && (
-                  <MarketTab
-                    marketType="FUTURE"
-                    data={data}
-                    riskStatus={riskStatus}
-                    privacyMode={privacyMode}
-                    selectedTradeId={selectedFutureTradeId}
-                    onSelectTrade={setSelectedFutureTradeId}
-                    onRequestAddTrade={handleRequestAddTrade}
-                    onEditTrade={(trade) =>
-                      setTradeFormState({
-                        open: true,
-                        marketType: 'FUTURE',
-                        editingTrade: trade,
-                      })
-                    }
-                    onDeleteTrade={handleDeleteTrade}
+                    nowMillis={nowMillis}
+                    cloudSync={cloudSyncControls}
+                    embedded
+                    openedFromHome={openedSettingsFromHome}
+                    onTogglePrivacy={togglePrivacy}
+                    onBack={() => setSettingsSubPage(null)}
                     onUpdateData={updateData}
                   />
-                )}
+                ) : (
+                  <>
+                    {activeTab === 'RULES' && (
+                      <RulesTab
+                        data={data}
+                        riskStatus={riskStatus}
+                        privacyMode={privacyMode}
+                        onUpdateData={updateData}
+                        onOpenRiskLimitSettings={() => {
+                          setOpenedSettingsFromHome(false);
+                          setSettingsSubPage('RISK_LIMIT');
+                        }}
+                        onLogTradeFromChecklist={handleLogTradeFromChecklist}
+                      />
+                    )}
 
-                {activeTab === 'SPOT' && (
-                  <MarketTab
-                    marketType="SPOT"
-                    data={data}
-                    riskStatus={riskStatus}
-                    privacyMode={privacyMode}
-                    selectedTradeId={selectedSpotTradeId}
-                    onSelectTrade={setSelectedSpotTradeId}
-                    onRequestAddTrade={handleRequestAddTrade}
-                    onEditTrade={(trade) =>
-                      setTradeFormState({
-                        open: true,
-                        marketType: 'SPOT',
-                        editingTrade: trade,
-                      })
-                    }
-                    onDeleteTrade={handleDeleteTrade}
-                    onUpdateData={updateData}
-                  />
-                )}
+                    {activeTab === 'FUTURE' && (
+                      <MarketTab
+                        marketType="FUTURE"
+                        data={data}
+                        riskStatus={riskStatus}
+                        privacyMode={privacyMode}
+                        selectedTradeId={selectedFutureTradeId}
+                        onSelectTrade={setSelectedFutureTradeId}
+                        onRequestAddTrade={handleRequestAddTrade}
+                        onEditTrade={(trade) =>
+                          setTradeFormState({
+                            open: true,
+                            marketType: 'FUTURE',
+                            editingTrade: trade,
+                          })
+                        }
+                        onDeleteTrade={handleDeleteTrade}
+                        onUpdateData={updateData}
+                      />
+                    )}
 
-                {activeTab === 'RECAP' && (
-                  <RecapTab
-                    data={data}
-                    privacyMode={privacyMode}
-                    onOpenAccountsModal={() => setAccountsModalOpen(true)}
-                  />
+                    {activeTab === 'SPOT' && (
+                      <MarketTab
+                        marketType="SPOT"
+                        data={data}
+                        riskStatus={riskStatus}
+                        privacyMode={privacyMode}
+                        selectedTradeId={selectedSpotTradeId}
+                        onSelectTrade={setSelectedSpotTradeId}
+                        onRequestAddTrade={handleRequestAddTrade}
+                        onEditTrade={(trade) =>
+                          setTradeFormState({
+                            open: true,
+                            marketType: 'SPOT',
+                            editingTrade: trade,
+                          })
+                        }
+                        onDeleteTrade={handleDeleteTrade}
+                        onUpdateData={updateData}
+                      />
+                    )}
+
+                    {activeTab === 'RECAP' && (
+                      <RecapTab
+                        data={data}
+                        privacyMode={privacyMode}
+                        onOpenAccountsModal={() => setAccountsModalOpen(true)}
+                      />
+                    )}
+                  </>
                 )}
-              </>
-            )}
+              </motion.div>
+            </AnimatePresence>
           </div>
         </main>
       </div>
@@ -887,7 +980,7 @@ export default function App() {
               type="button"
               onClick={handleOpenScalp}
               aria-label={t(lang, 'scalpTrade')}
-              className={`flex h-12 w-12 items-center justify-center rounded-full shadow-lg transition-transform active:scale-95 cursor-pointer ${
+              className={`tap-press flex h-12 w-12 items-center justify-center rounded-full shadow-lg cursor-pointer ${
                 futureLocked
                   ? 'bg-[#27272E] text-zinc-500'
                   : 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
@@ -943,64 +1036,85 @@ export default function App() {
         />
       )}
 
-      {tradeFormState.open && (
-        <TradeFormModal
-          isOpen={tradeFormState.open}
-          marketType={tradeFormState.marketType}
-          data={data}
-          privacyMode={privacyMode}
-          editingTrade={tradeFormState.editingTrade}
-          presetRuleCheck={tradeFormState.presetRuleCheck}
-          onClose={() =>
-            setTradeFormState((s) => ({ ...s, open: false, editingTrade: null }))
-          }
-          onSave={handleSaveTrade}
-        />
-      )}
+      <AnimatePresence>
+        {tradeFormState.open && (
+          <TradeFormModal
+            key={tradeFormState.editingTrade?.id ?? `new-${tradeFormState.marketType}`}
+            isOpen={tradeFormState.open}
+            marketType={tradeFormState.marketType}
+            data={data}
+            privacyMode={privacyMode}
+            editingTrade={tradeFormState.editingTrade}
+            presetRuleCheck={tradeFormState.presetRuleCheck}
+            onClose={() =>
+              setTradeFormState((s) => ({ ...s, open: false, editingTrade: null }))
+            }
+            onSave={handleSaveTrade}
+          />
+        )}
+      </AnimatePresence>
 
-      {scalpOpen && (
-        <ScalpTradeView
-          data={data}
-          privacyMode={privacyMode}
-          onBack={() => setScalpOpen(false)}
-          onLogScalpTrade={handleLogScalpTrade}
-        />
-      )}
+      <AnimatePresence>
+        {scalpOpen && (
+          <ScalpTradeView
+            key="scalp-trade-modal"
+            data={data}
+            privacyMode={privacyMode}
+            onBack={() => setScalpOpen(false)}
+            onLogScalpTrade={handleLogScalpTrade}
+          />
+        )}
+      </AnimatePresence>
 
       {/* Desktop Account Sign Out Confirmation Modal */}
-      {signOutConfirmOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="w-full max-w-sm rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-6 space-y-4 shadow-2xl">
-            <h3 className="text-base font-semibold text-[#F4F4F5]">Sign Out of Google?</h3>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Your local trades will stay saved on this browser, and automatic cloud sync will pause until you sign back in.
-            </p>
-            <div className="flex gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setSignOutConfirmOpen(false)}
-                className="flex-1 py-2.5 rounded-2xl bg-[#22222A] text-xs font-medium text-zinc-300 hover:bg-[#2A2A34] transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  setSignOutConfirmOpen(false);
-                  try {
-                    await handleSignOutGoogle();
-                  } catch (err) {
-                    setSyncError(err instanceof Error ? err.message : 'Sign-out failed.');
-                  }
-                }}
-                className="flex-1 py-2.5 rounded-2xl bg-rose-500 text-white text-xs font-semibold hover:bg-rose-600 transition-colors cursor-pointer"
-              >
-                Sign Out
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AnimatePresence>
+        {signOutConfirmOpen && (
+          <motion.div
+            key="signout-confirm-modal"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97, y: 6 }}
+              transition={obsidianSpring}
+              className="w-full max-w-sm rounded-3xl bg-[#1A1A20] border border-white/[0.12] p-6 space-y-4 shadow-2xl"
+            >
+              <h3 className="text-base font-semibold text-[#F4F4F5]">Sign Out of Google?</h3>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Your local trades will stay saved on this browser, and automatic cloud sync will pause until you sign back in.
+              </p>
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setSignOutConfirmOpen(false)}
+                  className="tap-press flex-1 py-2.5 rounded-2xl bg-[#22222A] text-xs font-medium text-zinc-300 hover:bg-[#2A2A34] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setSignOutConfirmOpen(false);
+                    try {
+                      await handleSignOutGoogle();
+                    } catch (err) {
+                      setSyncError(err instanceof Error ? err.message : 'Sign-out failed.');
+                    }
+                  }}
+                  className="tap-press flex-1 py-2.5 rounded-2xl bg-rose-500 text-white text-xs font-semibold hover:bg-rose-600 cursor-pointer"
+                >
+                  Sign Out
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <CloudBackupModal
         backup={cloudBackupPreview}
@@ -1008,5 +1122,6 @@ export default function App() {
         onKeepLocal={handleKeepLocalBackup}
       />
     </div>
+    </MotionConfig>
   );
 }
