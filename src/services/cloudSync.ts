@@ -1,5 +1,6 @@
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { JournalDataV9 } from '../types/journal';
+import { isIdbImagePointer } from '../utils/imageStore';
 import { normalizeBackupData } from '../utils/storage';
 import { db } from './firebase';
 
@@ -28,10 +29,40 @@ function getSyncDocRef(uid: string) {
   return doc(db, 'users', uid, 'sync_state', 'latest');
 }
 
+function parseCloudBackupPreview(
+  raw: Partial<CloudSyncDocument> | undefined
+): CloudBackupPreview | null {
+  if (!raw || typeof raw.payloadJson !== 'string' || !raw.payloadJson.trim()) {
+    return null;
+  }
+
+  const parsedJson = JSON.parse(raw.payloadJson);
+  const parsedData = normalizeBackupData(parsedJson);
+
+  return {
+    payloadJson: raw.payloadJson,
+    updatedAtMillis: Number(raw.updatedAtMillis ?? parsedData.exportedAt ?? Date.now()),
+    tradeCount: Number(raw.tradeCount ?? parsedData.trades.filter((tr) => !tr.isDummy).length),
+    deviceName: String(raw.deviceName || 'Unknown Device'),
+    parsedData,
+  };
+}
+
 function sanitizeForCloudPayload(data: JournalDataV9): JournalDataV9 {
   // Defensive clone ensuring customGeminiApiKey is NEVER included in synced payloadJson
   const safeSettings = { ...data.settings } as Record<string, unknown>;
   delete safeSettings.customGeminiApiKey;
+
+  const safeTrades = data.trades.map((tr) => {
+    const hasIdbBefore = isIdbImagePointer(tr.screenshotPath);
+    const hasIdbAfter = isIdbImagePointer(tr.afterScreenshotPath);
+    if (!hasIdbBefore && !hasIdbAfter) return tr;
+    return {
+      ...tr,
+      screenshotPath: hasIdbBefore ? '' : tr.screenshotPath,
+      afterScreenshotPath: hasIdbAfter ? '' : tr.afterScreenshotPath,
+    };
+  });
 
   return {
     version: 9,
@@ -41,7 +72,7 @@ function sanitizeForCloudPayload(data: JournalDataV9): JournalDataV9 {
     rules: data.rules,
     strategies: data.strategies,
     tradeTags: data.tradeTags,
-    trades: data.trades,
+    trades: safeTrades,
     mtmUpdates: data.mtmUpdates,
     partialExits: data.partialExits,
     settings: safeSettings as unknown as JournalDataV9['settings'],
@@ -86,18 +117,33 @@ export async function fetchCloudSync(uid: string): Promise<CloudBackupPreview | 
   if (!snap.exists()) return null;
 
   const raw = snap.data() as Partial<CloudSyncDocument> | undefined;
-  if (!raw || typeof raw.payloadJson !== 'string' || !raw.payloadJson.trim()) {
-    return null;
+  return parseCloudBackupPreview(raw);
+}
+
+export function subscribeCloudSync(
+  uid: string,
+  onRemoteSnapshot: (preview: CloudBackupPreview) => void
+): () => void {
+  if (!db) {
+    return () => {};
   }
 
-  const parsedJson = JSON.parse(raw.payloadJson);
-  const parsedData = normalizeBackupData(parsedJson);
-
-  return {
-    payloadJson: raw.payloadJson,
-    updatedAtMillis: Number(raw.updatedAtMillis ?? parsedData.exportedAt ?? Date.now()),
-    tradeCount: Number(raw.tradeCount ?? parsedData.trades.filter((tr) => !tr.isDummy).length),
-    deviceName: String(raw.deviceName || 'Unknown Device'),
-    parsedData,
-  };
+  return onSnapshot(
+    getSyncDocRef(uid),
+    (snap) => {
+      if (snap.metadata.hasPendingWrites || !snap.exists()) return;
+      try {
+        const raw = snap.data() as Partial<CloudSyncDocument> | undefined;
+        const preview = parseCloudBackupPreview(raw);
+        if (preview) {
+          onRemoteSnapshot(preview);
+        }
+      } catch (err) {
+        console.warn('Failed to parse remote cloud sync snapshot:', err);
+      }
+    },
+    (err) => {
+      console.warn('Cloud sync real-time listener error:', err);
+    }
+  );
 }

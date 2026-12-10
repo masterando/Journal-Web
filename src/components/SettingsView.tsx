@@ -47,11 +47,16 @@ import {
 import { formatCountdown, formatDateTime } from '../utils/format';
 import { t } from '../utils/i18n';
 import {
+  clearAllImagesFromIdb,
+  getIdbImagesTotalBytes,
+  isIdbImagePointer,
+} from '../utils/imageStore';
+import {
   createEmptyFreshData,
   exportTradesToCsv,
+  getLocalStorageJournalBytes,
   importTradesFromCsv,
   normalizeBackupData,
-  STORAGE_KEY,
   uid,
 } from '../utils/storage';
 import { exportFullZipBackup, importFullZipBackup } from '../utils/zipBackup';
@@ -272,7 +277,22 @@ export function SettingsView({
   };
 
   const handleExportJson = () => {
-    const payload: JournalDataV9 = { ...data, version: 9, exportedAt: Date.now() };
+    const safeTrades = data.trades.map((tr) => {
+      const hasIdbBefore = isIdbImagePointer(tr.screenshotPath);
+      const hasIdbAfter = isIdbImagePointer(tr.afterScreenshotPath);
+      if (!hasIdbBefore && !hasIdbAfter) return tr;
+      return {
+        ...tr,
+        screenshotPath: hasIdbBefore ? '' : tr.screenshotPath,
+        afterScreenshotPath: hasIdbAfter ? '' : tr.afterScreenshotPath,
+      };
+    });
+    const payload: JournalDataV9 = {
+      ...data,
+      trades: safeTrades,
+      version: 9,
+      exportedAt: Date.now(),
+    };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -334,22 +354,61 @@ export function SettingsView({
 
   const handleResetAllData = () => {
     if (resetInput.trim() !== 'RESET') return;
+    void clearAllImagesFromIdb().then(() => {
+      setIdbImagesBytes(0);
+    });
     onUpdateData(() => createEmptyFreshData());
     setResetInput('');
     setResetModalOpen(false);
     setStatusBanner({ type: 'ok', text: 'All journal data has been reset.' });
   };
 
-  const storageSizeKb = useMemo(() => {
-    const raw = localStorage.getItem(STORAGE_KEY) ?? '';
-    return (new Blob([raw]).size / 1024).toFixed(1);
-  }, [data]);
+  const [idbImagesBytes, setIdbImagesBytes] = useState<number>(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getIdbImagesTotalBytes().then((bytes) => {
+      if (!cancelled) setIdbImagesBytes(bytes);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [data, subPage]);
+
+  const localStorageBytes = useMemo(() => getLocalStorageJournalBytes(), [data]);
+
+  const formatByteSize = (bytes: number): { value: string; unit: 'KB' | 'MB'; label: string } => {
+    if (bytes >= 1024 * 1024) {
+      const value = (bytes / (1024 * 1024)).toFixed(2);
+      return { value, unit: 'MB', label: `${value} MB` };
+    }
+    const value = (bytes / 1024).toFixed(1);
+    return { value, unit: 'KB', label: `${value} KB` };
+  };
+
+  const journalDataSize = useMemo(() => formatByteSize(localStorageBytes), [localStorageBytes]);
+  const chartPhotosSize = useMemo(() => formatByteSize(idbImagesBytes), [idbImagesBytes]);
+  const totalStorageSize = useMemo(
+    () => formatByteSize(localStorageBytes + idbImagesBytes),
+    [localStorageBytes, idbImagesBytes]
+  );
 
   const embeddedPhotoCount = useMemo(() => {
     let count = 0;
     for (const tr of data.trades) {
-      if (tr.screenshotPath && tr.screenshotPath.startsWith('data:image/')) count++;
-      if (tr.afterScreenshotPath && tr.afterScreenshotPath.startsWith('data:image/')) count++;
+      if (
+        tr.screenshotPath &&
+        (tr.screenshotPath.startsWith('data:image/') || isIdbImagePointer(tr.screenshotPath))
+      ) {
+        count++;
+      }
+      if (
+        tr.afterScreenshotPath &&
+        (tr.afterScreenshotPath.startsWith('data:image/') ||
+          isIdbImagePointer(tr.afterScreenshotPath))
+      ) {
+        count++;
+      }
     }
     return count;
   }, [data.trades]);
@@ -924,7 +983,9 @@ export function SettingsView({
                       <div className="text-sm font-medium text-[#F4F4F5]">
                         {t(lang, 'storageAndCleanup')}
                       </div>
-                      <div className="text-xs text-zinc-500 font-num">{storageSizeKb} KB used</div>
+                      <div className="text-xs text-zinc-500 font-num">
+                        {totalStorageSize.label} used
+                      </div>
                     </div>
                   </div>
                   <ChevronRight className="h-4 w-4 text-zinc-600" />
@@ -1910,11 +1971,25 @@ export function SettingsView({
             {/* Clean Horizontal Stat Row directly on #09090B */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-x-8 gap-y-8 mt-9">
               <div>
-                <div className="text-sm font-medium text-zinc-400">Local Storage Size</div>
+                <div className="text-sm font-medium text-zinc-400">Journal Data</div>
                 <div className="font-num text-3xl sm:text-4xl font-bold text-[#F4F4F5] mt-2">
-                  {storageSizeKb} <span className="text-lg font-semibold text-zinc-400">KB</span>
+                  {journalDataSize.value}{' '}
+                  <span className="text-lg font-semibold text-zinc-400">{journalDataSize.unit}</span>
                 </div>
-                <div className="text-xs text-zinc-500 mt-1.5">Browser local persistence</div>
+                <div className="font-num text-xs text-zinc-500 mt-1.5">
+                  localStorage · {totalStorageSize.label} total
+                </div>
+              </div>
+
+              <div>
+                <div className="text-sm font-medium text-zinc-400">Chart Photos</div>
+                <div className="font-num text-3xl sm:text-4xl font-bold text-[#F4F4F5] mt-2">
+                  {chartPhotosSize.value}{' '}
+                  <span className="text-lg font-semibold text-zinc-400">{chartPhotosSize.unit}</span>
+                </div>
+                <div className="font-num text-xs text-zinc-500 mt-1.5">
+                  {embeddedPhotoCount} {embeddedPhotoCount === 1 ? 'photo' : 'photos'} in IndexedDB
+                </div>
               </div>
 
               <div>
@@ -1925,14 +2000,6 @@ export function SettingsView({
                 <div className="font-num text-xs text-zinc-500 mt-1.5">
                   {data.mtmUpdates.length} MTM · {data.partialExits.length} partials
                 </div>
-              </div>
-
-              <div>
-                <div className="text-sm font-medium text-zinc-400">Embedded Chart Photos</div>
-                <div className="font-num text-3xl sm:text-4xl font-bold text-[#F4F4F5] mt-2">
-                  {embeddedPhotoCount}
-                </div>
-                <div className="text-xs text-zinc-500 mt-1.5">Before &amp; After screenshots</div>
               </div>
 
               <div>

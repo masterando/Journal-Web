@@ -29,6 +29,7 @@ import { TradeFormModal } from './components/TradeFormModal';
 import {
   CloudBackupPreview,
   fetchCloudSync,
+  subscribeCloudSync,
   uploadCloudSync,
 } from './services/cloudSync';
 import {
@@ -46,12 +47,24 @@ import {
   Trade,
 } from './types/journal';
 import { evaluateRiskStatus, getTotalBalance } from './utils/calculations';
-import { formatMoney } from './utils/format';
+import { formatMoney, getLiveIdrRate, refreshLiveIdrRate } from './utils/format';
 import { t } from './utils/i18n';
-import { loadJournalData, saveJournalData, uid } from './utils/storage';
+import {
+  deleteImageFromIdb,
+  getAllImagesFromIdb,
+  isIdbImagePointer,
+} from './utils/imageStore';
+import {
+  getTradeImageIdbKey,
+  hydrateJournalDataWithImages,
+  loadJournalData,
+  saveJournalData,
+  uid,
+} from './utils/storage';
 
 const PRIVACY_KEY = 'journal_obsidian_privacy_mode';
 const AUTO_SYNC_KEY = 'journal_obsidian_auto_cloud_sync';
+const LAST_SYNCED_KEY = 'journal_obsidian_last_synced_at';
 
 export default function App() {
   const [data, setData] = useState<JournalDataV9>(() => loadJournalData());
@@ -99,6 +112,9 @@ export default function App() {
   // Live clock for countdown timers
   const [nowMillis, setNowMillis] = useState(() => Date.now());
 
+  // Live USD -> IDR exchange rate state (triggers immediate UI re-render when updated)
+  const [, setLiveIdrRate] = useState<number>(() => getLiveIdrRate());
+
   // Firebase Auth & 2-Way Cloud Sync state
   const [authUser, setAuthUser] = useState<User | null>(null);
   const [autoCloudSync, setAutoCloudSync] = useState<boolean>(() => {
@@ -110,16 +126,46 @@ export default function App() {
     }
   });
   const [isSyncing, setIsSyncing] = useState(false);
-  const [lastSyncedAtMillis, setLastSyncedAtMillis] = useState<number | null>(null);
+  const [lastSyncedAtMillis, setLastSyncedAtMillis] = useState<number | null>(() => {
+    try {
+      const raw = localStorage.getItem(LAST_SYNCED_KEY);
+      if (!raw) return null;
+      const parsed = Number(raw);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
   const [syncStatusMessage, setSyncStatusMessage] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [cloudBackupPreview, setCloudBackupPreview] = useState<CloudBackupPreview | null>(null);
 
-  // Track mutations for 3-second debounced auto-sync (skip auto-upload immediately after restoring from cloud)
+  // Track mutations & sync refs for debounced 2-way auto-sync without upload loops
   const [mutationTick, setMutationTick] = useState(0);
   const debounceTimerRef = useRef<number | null>(null);
   const latestDataRef = useRef<JournalDataV9>(data);
   latestDataRef.current = data;
+  const lastSyncedRef = useRef<number | null>(lastSyncedAtMillis);
+  lastSyncedRef.current = lastSyncedAtMillis;
+  const isUploadingRef = useRef(false);
+  const isCheckingInitialBackupRef = useRef(false);
+  const dismissedRemoteAtRef = useRef<number | null>(null);
+  const cloudBackupPreviewRef = useRef<CloudBackupPreview | null>(cloudBackupPreview);
+  cloudBackupPreviewRef.current = cloudBackupPreview;
+
+  const setPersistedLastSyncedAt = useCallback((ts: number | null) => {
+    lastSyncedRef.current = ts;
+    setLastSyncedAtMillis(ts);
+    try {
+      if (ts === null) {
+        localStorage.removeItem(LAST_SYNCED_KEY);
+      } else {
+        localStorage.setItem(LAST_SYNCED_KEY, String(ts));
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const updateData = useCallback(
     (updater: (prev: JournalDataV9) => JournalDataV9, options?: { skipAutoSync?: boolean }) => {
@@ -134,6 +180,69 @@ export default function App() {
     },
     []
   );
+
+  // Hydrate IndexedDB chart screenshots on startup without triggering cloud auto-sync,
+  // and transparently migrate any legacy inline localStorage base64 screenshots into IndexedDB
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const initialTrades = latestDataRef.current.trades;
+      const hasLegacyInline = initialTrades.some(
+        (tr) =>
+          tr.screenshotPath.startsWith('data:image/') ||
+          tr.afterScreenshotPath.startsWith('data:image/')
+      );
+      const hasPointers = initialTrades.some(
+        (tr) =>
+          isIdbImagePointer(tr.screenshotPath) ||
+          isIdbImagePointer(tr.afterScreenshotPath)
+      );
+
+      const imageMap = await getAllImagesFromIdb();
+      if (cancelled) return;
+
+      if (hasPointers) {
+        setData((prev) => {
+          const { data: hydrated, changed } = hydrateJournalDataWithImages(prev, imageMap);
+          return changed ? hydrated : prev;
+        });
+      }
+
+      if (hasLegacyInline) {
+        saveJournalData(latestDataRef.current);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Refresh live USD -> IDR exchange rate on mount and whenever displayCurrency is IDR
+  useEffect(() => {
+    let cancelled = false;
+    void refreshLiveIdrRate().then((rate) => {
+      if (!cancelled) {
+        setLiveIdrRate(rate);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (data.settings.displayCurrency !== 'IDR') return;
+    let cancelled = false;
+    void refreshLiveIdrRate().then((rate) => {
+      if (!cancelled) {
+        setLiveIdrRate(rate);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [data.settings.displayCurrency]);
 
   // Subscribe to Firebase Auth state
   useEffect(() => {
@@ -165,9 +274,14 @@ export default function App() {
   }, []);
 
   const handleSignInGoogle = useCallback(async () => {
-    const user = await signInWithGoogle();
-    setAuthUser(user);
-    await checkCloudBackupForUser(user.uid, false);
+    isCheckingInitialBackupRef.current = true;
+    try {
+      const user = await signInWithGoogle();
+      setAuthUser(user);
+      await checkCloudBackupForUser(user.uid, false);
+    } finally {
+      isCheckingInitialBackupRef.current = false;
+    }
   }, [checkCloudBackupForUser]);
 
   const handleSignOutGoogle = useCallback(async () => {
@@ -176,28 +290,31 @@ export default function App() {
       debounceTimerRef.current = null;
     }
     await signOutFromGoogle();
+    dismissedRemoteAtRef.current = null;
     setAuthUser(null);
-    setLastSyncedAtMillis(null);
+    setPersistedLastSyncedAt(null);
     setSyncStatusMessage(null);
     setSyncError(null);
-  }, []);
+  }, [setPersistedLastSyncedAt]);
 
   const handleSyncNow = useCallback(async () => {
     if (!authUser) return;
     setIsSyncing(true);
     setSyncError(null);
+    isUploadingRef.current = true;
     try {
       const res = await uploadCloudSync(authUser.uid, latestDataRef.current);
-      setLastSyncedAtMillis(res.updatedAtMillis);
+      setPersistedLastSyncedAt(res.updatedAtMillis);
       setSyncStatusMessage(
         `Synced ${res.tradeCount} trades (${(res.byteSize / 1024).toFixed(1)} KB) to Cloud.`
       );
     } catch (err) {
       setSyncError(err instanceof Error ? err.message : 'Cloud sync failed.');
     } finally {
+      isUploadingRef.current = false;
       setIsSyncing(false);
     }
-  }, [authUser]);
+  }, [authUser, setPersistedLastSyncedAt]);
 
   const handleRestoreCloudClick = useCallback(async () => {
     if (!authUser) return;
@@ -216,6 +333,39 @@ export default function App() {
     });
   }, []);
 
+  // Real-time 2-way Cloud Sync pull (onSnapshot) when signed in & Auto Cloud Sync is enabled
+  useEffect(() => {
+    if (!authUser || !autoCloudSync || cloudBackupPreview !== null) {
+      return;
+    }
+
+    const unsubscribe = subscribeCloudSync(authUser.uid, (remote) => {
+      if (
+        isUploadingRef.current ||
+        isCheckingInitialBackupRef.current ||
+        cloudBackupPreviewRef.current !== null
+      ) {
+        return;
+      }
+
+      const baseline = Math.max(
+        lastSyncedRef.current ?? 0,
+        dismissedRemoteAtRef.current ?? 0
+      );
+
+      if (remote.updatedAtMillis > baseline + 500) {
+        updateData(() => remote.parsedData, { skipAutoSync: true });
+        setPersistedLastSyncedAt(remote.updatedAtMillis);
+        setSyncStatusMessage(`Auto-synced from ${remote.deviceName}.`);
+        setSyncError(null);
+      }
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [authUser, autoCloudSync, cloudBackupPreview, updateData, setPersistedLastSyncedAt]);
+
   // 3-second debounced Auto Cloud Sync on any journal mutation
   useEffect(() => {
     if (!authUser || !autoCloudSync || mutationTick === 0 || cloudBackupPreview !== null) {
@@ -227,15 +377,17 @@ export default function App() {
     debounceTimerRef.current = window.setTimeout(async () => {
       setIsSyncing(true);
       setSyncError(null);
+      isUploadingRef.current = true;
       try {
         const res = await uploadCloudSync(authUser.uid, latestDataRef.current);
-        setLastSyncedAtMillis(res.updatedAtMillis);
+        setPersistedLastSyncedAt(res.updatedAtMillis);
         setSyncStatusMessage(
           `Auto-synced ${res.tradeCount} trades (${(res.byteSize / 1024).toFixed(1)} KB).`
         );
       } catch (err) {
         setSyncError(err instanceof Error ? err.message : 'Auto cloud sync failed.');
       } finally {
+        isUploadingRef.current = false;
         setIsSyncing(false);
       }
     }, 3000);
@@ -245,12 +397,13 @@ export default function App() {
         window.clearTimeout(debounceTimerRef.current);
       }
     };
-  }, [authUser, autoCloudSync, mutationTick, cloudBackupPreview]);
+  }, [authUser, autoCloudSync, mutationTick, cloudBackupPreview, setPersistedLastSyncedAt]);
 
   const handleConfirmRestoreCloud = () => {
     if (!cloudBackupPreview) return;
+    dismissedRemoteAtRef.current = null;
     updateData(() => cloudBackupPreview.parsedData, { skipAutoSync: true });
-    setLastSyncedAtMillis(cloudBackupPreview.updatedAtMillis);
+    setPersistedLastSyncedAt(cloudBackupPreview.updatedAtMillis);
     setSyncStatusMessage(
       `Restored ${cloudBackupPreview.tradeCount} trades from ${cloudBackupPreview.deviceName}.`
     );
@@ -258,6 +411,9 @@ export default function App() {
   };
 
   const handleKeepLocalBackup = () => {
+    if (cloudBackupPreview) {
+      dismissedRemoteAtRef.current = cloudBackupPreview.updatedAtMillis;
+    }
     setCloudBackupPreview(null);
     setSyncStatusMessage('Kept local browser data.');
   };
@@ -307,16 +463,9 @@ export default function App() {
     [updateData]
   );
 
-  // Dismiss desktop Settings & Account popovers on outside click or Escape
+  // Dismiss desktop Settings & Account popovers on outside click
   useEffect(() => {
     if (!settingsMenuOpen && !accountPopoverOpen) return;
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setSettingsMenuOpen(false);
-        setAccountPopoverOpen(false);
-      }
-    };
 
     const handleMouseDown = (event: MouseEvent) => {
       const target = event.target as Node;
@@ -336,10 +485,8 @@ export default function App() {
       }
     };
 
-    document.addEventListener('keydown', handleKeyDown);
     document.addEventListener('mousedown', handleMouseDown);
     return () => {
-      document.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('mousedown', handleMouseDown);
     };
   }, [settingsMenuOpen, accountPopoverOpen]);
@@ -367,16 +514,16 @@ export default function App() {
 
   const lang = data.settings.appLanguage;
 
-  const handleSelectMainTab = (tab: MainTab) => {
+  const handleSelectMainTab = useCallback((tab: MainTab) => {
     setSettingsSubPage(null);
     setSettingsMenuOpen(false);
     setAccountPopoverOpen(false);
     setActiveTab(tab);
     if (tab === 'FUTURE') setSelectedFutureTradeId(null);
     if (tab === 'SPOT') setSelectedSpotTradeId(null);
-  };
+  }, []);
 
-  const handleOpenScalp = () => {
+  const handleOpenScalp = useCallback(() => {
     setSettingsMenuOpen(false);
     setAccountPopoverOpen(false);
     if (riskStatus.futureBreaches.length > 0) {
@@ -384,22 +531,135 @@ export default function App() {
       return;
     }
     setScalpOpen(true);
-  };
+  }, [riskStatus.futureBreaches.length]);
 
-  const handleRequestAddTrade = (market: MarketType) => {
-    const breaches = market === 'FUTURE' ? riskStatus.futureBreaches : riskStatus.spotBreaches;
-    if (breaches.length > 0) {
-      setRiskLockMarket(market);
-      return;
-    }
-    setTradeFormState({
-      open: true,
-      marketType: market,
-      editingTrade: null,
-      presetRuleCheck: 'NOT_CHECKED',
-      resetChecklistAfterSave: false,
-    });
-  };
+  const handleRequestAddTrade = useCallback(
+    (market: MarketType) => {
+      setSettingsMenuOpen(false);
+      setAccountPopoverOpen(false);
+      const breaches = market === 'FUTURE' ? riskStatus.futureBreaches : riskStatus.spotBreaches;
+      if (breaches.length > 0) {
+        setRiskLockMarket(market);
+        return;
+      }
+      setTradeFormState({
+        open: true,
+        marketType: market,
+        editingTrade: null,
+        presetRuleCheck: 'NOT_CHECKED',
+        resetChecklistAfterSave: false,
+      });
+    },
+    [riskStatus.futureBreaches, riskStatus.spotBreaches]
+  );
+
+  // Conflict-free global desktop keyboard shortcuts
+  useEffect(() => {
+    const isEditableElement = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (el.isContentEditable || el.getAttribute('contenteditable') === 'true') return true;
+      return Boolean(el.closest('input, textarea, select, [contenteditable="true"]'));
+    };
+
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
+
+      // Escape closes the topmost open App-level popover/modal cleanly
+      if (e.key === 'Escape') {
+        if (signOutConfirmOpen) {
+          setSignOutConfirmOpen(false);
+          return;
+        }
+        if (cloudBackupPreview !== null) {
+          setCloudBackupPreview(null);
+          return;
+        }
+        if (riskLockMarket !== null) {
+          setRiskLockMarket(null);
+          return;
+        }
+        if (tradeFormState.open) {
+          // TradeFormModal handles its own Escape listener cleanly
+          return;
+        }
+        if (scalpOpen) {
+          setScalpOpen(false);
+          return;
+        }
+        if (accountsModalOpen) {
+          setAccountsModalOpen(false);
+          return;
+        }
+        if (settingsMenuOpen || accountPopoverOpen) {
+          setSettingsMenuOpen(false);
+          setAccountPopoverOpen(false);
+          return;
+        }
+        return;
+      }
+
+      // Strictly ignore whenever modifier keys are held or repeating
+      if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+
+      // Strictly ignore whenever focus is inside any editable form field
+      if (isEditableElement(e.target) || isEditableElement(document.activeElement)) return;
+
+      // Ignore single-key shortcuts while any blocking modal is open (including AiCoachModal / Lightbox)
+      const hasBlockingModal =
+        scalpOpen ||
+        tradeFormState.open ||
+        riskLockMarket !== null ||
+        cloudBackupPreview !== null ||
+        accountsModalOpen ||
+        signOutConfirmOpen ||
+        Boolean(document.querySelector('[role="dialog"][aria-modal="true"]'));
+
+      if (hasBlockingModal) return;
+
+      const key = e.key;
+      if (key === '1') {
+        e.preventDefault();
+        handleSelectMainTab('RULES');
+      } else if (key === '2') {
+        e.preventDefault();
+        handleSelectMainTab('FUTURE');
+      } else if (key === '3') {
+        e.preventDefault();
+        handleSelectMainTab('SPOT');
+      } else if (key === '4') {
+        e.preventDefault();
+        handleSelectMainTab('RECAP');
+      } else if (key === 's' || key === 'S') {
+        e.preventDefault();
+        handleOpenScalp();
+      } else if (key === 'n' || key === 'N') {
+        e.preventDefault();
+        handleRequestAddTrade(activeTab === 'SPOT' ? 'SPOT' : 'FUTURE');
+      } else if (key === 'h' || key === 'H') {
+        e.preventDefault();
+        togglePrivacy();
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [
+    activeTab,
+    scalpOpen,
+    tradeFormState.open,
+    riskLockMarket,
+    cloudBackupPreview,
+    accountsModalOpen,
+    signOutConfirmOpen,
+    settingsMenuOpen,
+    accountPopoverOpen,
+    handleSelectMainTab,
+    handleOpenScalp,
+    handleRequestAddTrade,
+    togglePrivacy,
+  ]);
 
   const handleLogTradeFromChecklist = (market: MarketType) => {
     const breaches = market === 'FUTURE' ? riskStatus.futureBreaches : riskStatus.spotBreaches;
@@ -449,6 +709,8 @@ export default function App() {
   };
 
   const handleDeleteTrade = (tradeId: string) => {
+    void deleteImageFromIdb(getTradeImageIdbKey(tradeId, 'before'));
+    void deleteImageFromIdb(getTradeImageIdbKey(tradeId, 'after'));
     updateData((prev) => ({
       ...prev,
       trades: prev.trades.filter((tr) => tr.id !== tradeId),

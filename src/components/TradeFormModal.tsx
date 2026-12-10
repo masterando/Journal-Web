@@ -1,6 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Check, ChevronLeft, ChevronRight, ImagePlus, Plus, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, ImagePlus, X } from 'lucide-react';
 import {
   JournalDataV9,
   MarketType,
@@ -15,6 +15,7 @@ import {
   estimateAutoFeeDollar,
   getAccountBalance,
   getRecommendedPairs,
+  getRemainingPositionPercent,
   parseTags,
   serializeTags,
 } from '../utils/calculations';
@@ -41,7 +42,7 @@ const GRADES = ['A+', 'A', 'B', 'C', 'D', 'F'];
 const EMOTIONS_BEFORE = ['Calm', 'Focused', 'Confident', 'Patient', 'Anxious', 'Impatient', 'FOMO'];
 const EMOTIONS_AFTER = ['Disciplined', 'Satisfied', 'Neutral', 'Relieved', 'Frustrated', 'Regret'];
 const STEALTH_INPUT =
-  'rounded-[14px] bg-[#111115] border border-white/[0.07] text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors';
+  'rounded-[14px] bg-[#111115] border border-white/[0.08] text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors';
 
 function compressImageToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -133,11 +134,9 @@ export function TradeFormModal({
   const [selectedTags, setSelectedTags] = useState<string[]>(
     editingTrade ? parseTags(editingTrade.tags) : []
   );
-  const [customTagInput, setCustomTagInput] = useState('');
   const [reasonBefore, setReasonBefore] = useState(editingTrade?.reasonBefore ?? '');
   const [emotionBefore, setEmotionBefore] = useState(editingTrade?.emotionBefore ?? 'Calm');
   const [screenshotPath, setScreenshotPath] = useState(editingTrade?.screenshotPath ?? '');
-  const [chartLink, setChartLink] = useState(editingTrade?.chartLink ?? '');
 
   // Step 3: Outcome
   const [status, setStatus] = useState<TradeStatus>(editingTrade?.status ?? 'RUN');
@@ -145,10 +144,7 @@ export function TradeFormModal({
     editingTrade?.exitPrice ? String(editingTrade.exitPrice) : ''
   );
   const [feeDollar, setFeeDollar] = useState(String(editingTrade?.feeDollar ?? 0));
-  const [fundingDollar, setFundingDollar] = useState(String(editingTrade?.fundingDollar ?? 0));
-  const [closeTimeStr, setCloseTimeStr] = useState(
-    editingTrade?.closeTimeMillis ? toDateTimeLocalInput(editingTrade.closeTimeMillis) : toDateTimeLocalInput(Date.now())
-  );
+  const fundingDollar = String(editingTrade?.fundingDollar ?? 0);
   const [emotionAfter, setEmotionAfter] = useState(editingTrade?.emotionAfter ?? '');
   const [grade, setGrade] = useState(editingTrade?.grade ?? '');
   const [lessonLearned, setLessonLearned] = useState(editingTrade?.lessonLearned ?? '');
@@ -156,6 +152,10 @@ export function TradeFormModal({
     editingTrade?.afterScreenshotPath ?? ''
   );
   const [errorMsg, setErrorMsg] = useState('');
+  const [activeChartSlot, setActiveChartSlot] = useState<'BEFORE' | 'AFTER' | null>(null);
+  const [dragOverSlot, setDragOverSlot] = useState<'BEFORE' | 'AFTER' | null>(null);
+  const [pasteToast, setPasteToast] = useState<string | null>(null);
+  const pasteToastTimerRef = useRef<number | null>(null);
 
   const selectedAccount = useMemo(
     () => data.accounts.find((a) => a.id === accountId) ?? data.accounts[0],
@@ -168,12 +168,22 @@ export function TradeFormModal({
     return getAccountBalance(selectedAccount, data.capitalTransactions, data.trades, data.partialExits);
   }, [editingTrade, selectedAccount, data]);
 
+  const effectiveSide: TradeSide = marketType === 'SPOT' ? 'LONG' : side;
   const entryNum = Number(entryPrice) || 0;
   const slNum = stopLossPrice ? Number(stopLossPrice) : null;
   const tpNum = takeProfitPrice ? Number(takeProfitPrice) : null;
   const exitNum = exitPrice ? Number(exitPrice) : null;
   const riskNum = Number(riskPercent) || 0;
   const levNum = marketType === 'SPOT' ? 1 : Math.max(1, Number(leverage) || 1);
+
+  const resolvedExitNum = useMemo(() => {
+    if (status === 'RUN') return null;
+    if (exitNum && exitNum > 0) return exitNum;
+    if (status === 'TP' && tpNum && tpNum > 0) return tpNum;
+    if (status === 'SL' && slNum && slNum > 0) return slNum;
+    if (entryNum > 0) return entryNum;
+    return null;
+  }, [status, exitNum, tpNum, slNum, entryNum]);
 
   const sizing = useMemo(
     () =>
@@ -183,14 +193,35 @@ export function TradeFormModal({
         entryPrice: entryNum,
         stopLossPrice: slNum,
         takeProfitPrice: tpNum,
-        side,
+        side: effectiveSide,
         leverage: levNum,
       }),
-    [accountBalance, riskNum, entryNum, slNum, tpNum, side, levNum]
+    [accountBalance, riskNum, entryNum, slNum, tpNum, effectiveSide, levNum]
+  );
+
+  const tradePartials = useMemo(
+    () =>
+      editingTrade
+        ? data.partialExits.filter((p) => p.tradeId === editingTrade.id)
+        : [],
+    [data.partialExits, editingTrade]
+  );
+
+  const remainingPct = useMemo(
+    () =>
+      editingTrade
+        ? getRemainingPositionPercent(editingTrade.id, data.partialExits)
+        : 100,
+    [editingTrade, data.partialExits]
+  );
+
+  const priorRealizedPnl = useMemo(
+    () => tradePartials.reduce((s, p) => s + p.realizedPnlDollar, 0),
+    [tradePartials]
   );
 
   const computedOutcome = useMemo(() => {
-    if (status === 'RUN' || !exitNum || entryNum <= 0) {
+    if (status === 'RUN' || !resolvedExitNum || entryNum <= 0) {
       return { pnlDollar: 0, pnlRMultiple: 0, pnlPercent: 0 };
     }
     return calculateTradePnlFromExit({
@@ -198,13 +229,66 @@ export function TradeFormModal({
       riskPercent: riskNum,
       entryPrice: entryNum,
       stopLossPrice: slNum,
-      exitPrice: exitNum,
-      side,
+      exitPrice: resolvedExitNum,
+      side: effectiveSide,
       leverage: levNum,
       feeDollar: Number(feeDollar) || 0,
       fundingDollar: Number(fundingDollar) || 0,
+      remainingPercent: remainingPct,
+      priorRealizedPnl,
     });
-  }, [status, exitNum, entryNum, accountBalance, riskNum, slNum, side, levNum, feeDollar, fundingDollar]);
+  }, [
+    status,
+    resolvedExitNum,
+    entryNum,
+    accountBalance,
+    riskNum,
+    slNum,
+    effectiveSide,
+    levNum,
+    feeDollar,
+    fundingDollar,
+    remainingPct,
+    priorRealizedPnl,
+  ]);
+
+  const showChartToast = useCallback((message: string) => {
+    setPasteToast(message);
+    if (pasteToastTimerRef.current) {
+      window.clearTimeout(pasteToastTimerRef.current);
+    }
+    pasteToastTimerRef.current = window.setTimeout(() => {
+      setPasteToast(null);
+      pasteToastTimerRef.current = null;
+    }, 2400);
+  }, []);
+
+  const applyChartFile = useCallback(
+    async (file: File, slot: 'BEFORE' | 'AFTER', sourceVerb?: 'Pasted' | 'Dropped') => {
+      try {
+        const url = await compressImageToDataUrl(file);
+        if (slot === 'BEFORE') {
+          setScreenshotPath(url);
+        } else {
+          setAfterScreenshotPath(url);
+        }
+        if (sourceVerb) {
+          showChartToast(`${sourceVerb} ${slot === 'BEFORE' ? 'Before' : 'After'} chart`);
+        }
+      } catch {
+        // ignore invalid image
+      }
+    },
+    [showChartToast]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (pasteToastTimerRef.current) {
+        window.clearTimeout(pasteToastTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -217,6 +301,51 @@ export function TradeFormModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (!isOpen || (step !== 2 && step !== 3)) return;
+
+    const handlePaste = (e: ClipboardEvent) => {
+      const clipboard = e.clipboardData;
+      if (!clipboard) return;
+
+      let imageFile: File | null = null;
+      if (clipboard.items) {
+        for (let i = 0; i < clipboard.items.length; i += 1) {
+          const item = clipboard.items[i];
+          if (item.type.startsWith('image/')) {
+            imageFile = item.getAsFile();
+            if (imageFile) break;
+          }
+        }
+      }
+      if (!imageFile && clipboard.files) {
+        for (let i = 0; i < clipboard.files.length; i += 1) {
+          const f = clipboard.files[i];
+          if (f.type.startsWith('image/')) {
+            imageFile = f;
+            break;
+          }
+        }
+      }
+
+      if (!imageFile) return;
+
+      e.preventDefault();
+      const targetSlot: 'BEFORE' | 'AFTER' =
+        step === 3
+          ? 'AFTER'
+          : activeChartSlot ?? (screenshotPath ? 'AFTER' : 'BEFORE');
+
+      void applyChartFile(imageFile, targetSlot, 'Pasted');
+      if (step === 2 && targetSlot === 'BEFORE') {
+        setActiveChartSlot(null);
+      }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+  }, [isOpen, step, activeChartSlot, screenshotPath, applyChartFile]);
+
   if (!isOpen) return null;
 
   const toggleTag = (tagName: string) => {
@@ -225,38 +354,19 @@ export function TradeFormModal({
     );
   };
 
-  const handleAddCustomTag = () => {
-    const clean = customTagInput.trim();
-    if (!clean) return;
-    if (!selectedTags.includes(clean)) {
-      setSelectedTags((prev) => [...prev, clean]);
-    }
-    setCustomTagInput('');
-  };
-
-  const handleAutoFee = (feeType: 'maker' | 'taker') => {
-    const pct =
-      feeType === 'maker' ? data.settings.defaultMakerFeePct : data.settings.defaultTakerFeePct;
-    const est = estimateAutoFeeDollar({
-      accountBalanceAtEntry: accountBalance,
-      riskPercent: riskNum,
-      entryPrice: entryNum,
-      stopLossPrice: slNum,
-      side,
-      leverage: levNum,
-      feePct: pct,
-      roundTrip: true,
-    });
-    setFeeDollar(String(est));
-  };
-
   const handleStatusChange = (nextStatus: TradeStatus) => {
     setStatus(nextStatus);
     if (nextStatus !== 'RUN') {
-      if (!exitPrice) {
-        if (nextStatus === 'TP' && tpNum) setExitPrice(String(tpNum));
-        else if (nextStatus === 'SL' && slNum) setExitPrice(String(slNum));
-        else if (nextStatus === 'BEP' && entryNum) setExitPrice(String(entryNum));
+      if (nextStatus === 'TP') {
+        if (tpNum && tpNum > 0) setExitPrice(String(tpNum));
+        else if (!exitPrice && entryNum > 0) setExitPrice(String(entryNum));
+      } else if (nextStatus === 'SL') {
+        if (slNum && slNum > 0) setExitPrice(String(slNum));
+        else if (!exitPrice && entryNum > 0) setExitPrice(String(entryNum));
+      } else if (nextStatus === 'BEP') {
+        if (entryNum > 0) setExitPrice(String(entryNum));
+      } else if (nextStatus === 'CLOSE') {
+        if (!exitPrice && entryNum > 0) setExitPrice(String(entryNum));
       }
       if (data.settings.autoFillFeeOnClose && (!Number(feeDollar) || Number(feeDollar) === 0)) {
         const feePct =
@@ -266,7 +376,7 @@ export function TradeFormModal({
           riskPercent: riskNum,
           entryPrice: entryNum,
           stopLossPrice: slNum,
-          side,
+          side: effectiveSide,
           leverage: levNum,
           feePct,
           roundTrip: true,
@@ -278,15 +388,22 @@ export function TradeFormModal({
 
   const handleFileChange = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    setter: (v: string) => void
+    slot: 'BEFORE' | 'AFTER'
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    try {
-      const url = await compressImageToDataUrl(file);
-      setter(url);
-    } catch {
-      // ignore
+    await applyChartFile(file, slot);
+    e.target.value = '';
+  };
+
+  const handleDropChart = (e: React.DragEvent, slot: 'BEFORE' | 'AFTER') => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverSlot(null);
+    setActiveChartSlot(slot);
+    const file = e.dataTransfer?.files?.[0];
+    if (file && file.type.startsWith('image/')) {
+      void applyChartFile(file, slot, 'Dropped');
     }
   };
 
@@ -301,11 +418,6 @@ export function TradeFormModal({
       navigateStep(1, false);
       return;
     }
-    if (status !== 'RUN' && (!exitNum || exitNum <= 0)) {
-      setErrorMsg('Exit price is required when closing a trade.');
-      navigateStep(3, false);
-      return;
-    }
 
     const nextTradeNumber = editingTrade
       ? editingTrade.tradeNumber
@@ -313,7 +425,7 @@ export function TradeFormModal({
 
     const openMillis = new Date(openTimeStr).getTime() || Date.now();
     const closeMillis =
-      status === 'RUN' ? null : new Date(closeTimeStr).getTime() || Date.now();
+      status === 'RUN' ? null : (editingTrade?.closeTimeMillis ?? Date.now());
 
     const trade: Trade = {
       id: editingTrade?.id ?? uid('tr'),
@@ -323,14 +435,14 @@ export function TradeFormModal({
       openTimeMillis: openMillis,
       closeTimeMillis: closeMillis,
       pair: pair.trim().toUpperCase(),
-      side: marketType === 'SPOT' ? 'LONG' : side,
+      side: effectiveSide,
       strategy,
       accountBalanceAtEntry: accountBalance,
       riskPercent: riskNum,
       entryPrice: entryNum,
       stopLossPrice: slNum,
       takeProfitPrice: tpNum,
-      exitPrice: status === 'RUN' ? null : exitNum,
+      exitPrice: status === 'RUN' ? null : resolvedExitNum,
       feeDollar: Number(feeDollar) || 0,
       fundingDollar: Number(fundingDollar) || 0,
       isBreakevenMoved: editingTrade?.isBreakevenMoved ?? false,
@@ -347,7 +459,7 @@ export function TradeFormModal({
       lessonLearned: lessonLearned.trim(),
       screenshotPath,
       afterScreenshotPath,
-      chartLink: chartLink.trim(),
+      chartLink: editingTrade?.chartLink ?? '',
       isDummy: false,
       tags: serializeTags(selectedTags),
     };
@@ -378,10 +490,10 @@ export function TradeFormModal({
         exit={{ opacity: 0, scale: 0.97, y: 6 }}
         transition={obsidianSpring}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[420px] max-h-[92vh] flex flex-col rounded-3xl bg-[#0B0B0E] border border-white/[0.08] shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden"
+        className="relative w-full max-w-[420px] max-h-[92vh] flex flex-col rounded-3xl bg-[#0B0B0E] border border-white/[0.08] shadow-[0_24px_80px_rgba(0,0,0,0.85)] overflow-hidden"
       >
         {/* Minimal Header */}
-        <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.06]">
+        <div className="flex items-center justify-between px-4 py-3.5 border-b border-white/[0.08]">
           <h2 className="text-lg sm:text-xl font-bold tracking-tight text-[#F4F4F5] flex items-center gap-2">
             {isEdit && editingTrade ? (
               <>
@@ -408,7 +520,7 @@ export function TradeFormModal({
               className={`py-2 px-1.5 rounded-xl text-[11px] font-medium border transition-colors whitespace-nowrap truncate cursor-pointer ${
                 step === item.num
                   ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
-                  : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
+                  : 'bg-[#111115] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
               }`}
             >
               {item.label}
@@ -475,10 +587,10 @@ export function TradeFormModal({
                 </div>
               </div>
 
-              {/* Pair + Side */}
+              {/* Pair + Side (Direction hidden for Spot trades) */}
               <div className="flex items-end gap-3">
-                <div className="flex-1">
-                  <label className="block text-xs text-zinc-400 mb-1.5">Asset Pair *</label>
+                <div className="flex-1 min-w-0">
+                  <label className="block text-xs text-zinc-400 mb-1.5">Asset Pair</label>
                   <input
                     type="text"
                     value={pair}
@@ -490,7 +602,7 @@ export function TradeFormModal({
                 {marketType === 'FUTURE' && (
                   <div>
                     <label className="block text-xs text-zinc-400 mb-1.5">Direction</label>
-                    <div className="inline-flex rounded-xl bg-[#111115] border border-white/[0.07] p-1 h-[42px] items-center">
+                    <div className="inline-flex rounded-xl bg-[#111115] border border-white/[0.08] p-1 h-[42px] items-center">
                       <button
                         type="button"
                         onClick={() => setSide('LONG')}
@@ -524,7 +636,7 @@ export function TradeFormModal({
                     className={`px-2.5 py-1.5 rounded-lg font-num text-[11px] font-medium text-center truncate border transition-colors cursor-pointer ${
                       pair.trim().toUpperCase() === p
                         ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
-                        : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
+                        : 'bg-[#111115] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
                     }`}
                   >
                     <PairLabel pair={p} />
@@ -535,7 +647,7 @@ export function TradeFormModal({
               {/* Prices */}
               <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <label className="block text-[11px] text-zinc-400 mb-1 truncate">Entry Price *</label>
+                  <label className="block text-[11px] text-zinc-400 mb-1 truncate">Entry Price</label>
                   <input
                     type="number"
                     step="any"
@@ -609,7 +721,7 @@ export function TradeFormModal({
               </div>
 
               {/* Live Risk Summary */}
-              <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[#09090B] border border-white/[0.06] p-3">
+              <div className="grid grid-cols-3 gap-2 rounded-2xl bg-[#09090B] border border-white/[0.08] p-3">
                 <div>
                   <div className="text-[11px] text-zinc-500">Position Size</div>
                   <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
@@ -643,14 +755,14 @@ export function TradeFormModal({
                       rc === 'FULL'
                         ? active
                           ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
-                          : 'bg-[#111115] text-zinc-400 border-white/[0.07] hover:text-zinc-200'
+                          : 'bg-[#111115] text-zinc-400 border-white/[0.08] hover:text-zinc-200'
                         : rc === 'PARTIAL'
                         ? active
                           ? 'bg-amber-500/20 text-amber-400 border-amber-500/40'
-                          : 'bg-[#111115] text-zinc-400 border-white/[0.07] hover:text-zinc-200'
+                          : 'bg-[#111115] text-zinc-400 border-white/[0.08] hover:text-zinc-200'
                         : active
                         ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
-                        : 'bg-[#111115] text-zinc-400 border-white/[0.07] hover:text-zinc-200';
+                        : 'bg-[#111115] text-zinc-400 border-white/[0.08] hover:text-zinc-200';
                     return (
                       <button
                         key={rc}
@@ -668,43 +780,30 @@ export function TradeFormModal({
               {/* Custom Tags */}
               <div>
                 <label className="block text-xs text-zinc-400 mb-1.5">Custom Tags</label>
-                <div className="flex flex-wrap gap-1.5 mb-2.5">
-                  {allAvailableTags.map((tg) => {
-                    const active = selectedTags.includes(tg);
-                    return (
-                      <button
-                        key={tg}
-                        type="button"
-                        onClick={() => toggleTag(tg)}
-                        className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
-                            : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
-                        }`}
-                      >
-                        {active && <Check className="h-3 w-3" />}
-                        {tg}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={customTagInput}
-                    onChange={(e) => setCustomTagInput(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddCustomTag())}
-                    placeholder="Add custom tag..."
-                    className={`${STEALTH_INPUT} flex-1 px-3.5 py-2 text-xs`}
-                  />
-                  <button
-                    type="button"
-                    onClick={handleAddCustomTag}
-                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-[#111115] border border-white/[0.07] text-xs font-medium text-[#F4F4F5] hover:bg-[#17171D] transition-colors cursor-pointer"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Add
-                  </button>
-                </div>
+                {allAvailableTags.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {allAvailableTags.map((tg) => {
+                      const active = selectedTags.includes(tg);
+                      return (
+                        <button
+                          key={tg}
+                          type="button"
+                          onClick={() => toggleTag(tg)}
+                          className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
+                              : 'bg-[#111115] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
+                          }`}
+                        >
+                          {active && <Check className="h-3 w-3" />}
+                          {tg}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-zinc-500">No tags available.</p>
+                )}
               </div>
 
               <div>
@@ -718,7 +817,7 @@ export function TradeFormModal({
                       className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                         emotionBefore === emo
                           ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
-                          : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
+                          : 'bg-[#111115] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
                       }`}
                     >
                       {emo}
@@ -739,47 +838,123 @@ export function TradeFormModal({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Chart Link (TradingView)</label>
-                  <input
-                    type="url"
-                    value={chartLink}
-                    onChange={(e) => setChartLink(e.target.value)}
-                    placeholder="https://www.tradingview.com/x/..."
-                    className={`${STEALTH_INPUT} w-full px-3.5 py-2.5 text-xs`}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Before Chart Screenshot</label>
-                  <label className="flex items-center justify-center gap-2 h-[38px] px-3.5 rounded-[14px] bg-[#111115] border border-white/[0.07] text-xs text-zinc-300 hover:bg-[#17171D] transition-colors cursor-pointer">
-                    <ImagePlus className="h-3.5 w-3.5" />
-                    {screenshotPath ? 'Replace Image' : 'Upload Before Chart'}
-                    <input
-                      type="file"
-                      accept="image/*"
-                      onChange={(e) => handleFileChange(e, setScreenshotPath)}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
+                {(['BEFORE', 'AFTER'] as const).map((slot) => {
+                  const isBefore = slot === 'BEFORE';
+                  const imgSrc = isBefore ? screenshotPath : afterScreenshotPath;
+                  const isDragOver = dragOverSlot === slot;
+                  const isTargeted =
+                    activeChartSlot === slot ||
+                    (activeChartSlot === null &&
+                      ((isBefore && !screenshotPath) || (!isBefore && Boolean(screenshotPath) && !afterScreenshotPath)));
+
+                  return (
+                    <div
+                      key={slot}
+                      tabIndex={0}
+                      onClick={() => setActiveChartSlot(slot)}
+                      onFocus={() => setActiveChartSlot(slot)}
+                      onDragEnter={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setDragOverSlot(slot);
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setDragOverSlot(slot);
+                      }}
+                      onDragLeave={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                          setDragOverSlot((cur) => (cur === slot ? null : cur));
+                        }
+                      }}
+                      onDrop={(e) => handleDropChart(e, slot)}
+                      className="space-y-1.5 outline-none"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-xs text-zinc-400">
+                          {isBefore ? 'Before Chart Screenshot' : 'After Chart Screenshot'}
+                        </label>
+                        {isTargeted && (
+                          <span className="font-num text-[10px] text-zinc-500">Ctrl+V ready</span>
+                        )}
+                      </div>
+
+                      {imgSrc ? (
+                        <div
+                          className={`relative rounded-2xl overflow-hidden border transition-colors bg-[#09090B] ${
+                            isDragOver
+                              ? 'border-white/40 ring-1 ring-white/25'
+                              : activeChartSlot === slot
+                              ? 'border-white/25'
+                              : 'border-white/[0.08]'
+                          }`}
+                        >
+                          <img
+                            src={imgSrc}
+                            alt={isBefore ? 'Before entry chart' : 'After outcome chart'}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-32 object-cover"
+                          />
+                          <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                            <label
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/75 text-[10px] font-medium text-zinc-200 hover:bg-black hover:text-white cursor-pointer"
+                            >
+                              <ImagePlus className="h-3 w-3" />
+                              Replace
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => handleFileChange(e, slot)}
+                                className="hidden"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (isBefore) setScreenshotPath('');
+                                else setAfterScreenshotPath('');
+                              }}
+                              aria-label={isBefore ? 'Remove Before chart' : 'Remove After chart'}
+                              className="p-1.5 rounded-full bg-black/75 text-white hover:bg-black cursor-pointer"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <label
+                          className={`flex flex-col items-center justify-center gap-1 min-h-[82px] px-3 py-3 rounded-[14px] border border-dashed text-center transition-colors cursor-pointer ${
+                            isDragOver
+                              ? 'bg-[#191922] border-white/40 text-white'
+                              : activeChartSlot === slot
+                              ? 'bg-[#14141A] border-white/25 text-zinc-200'
+                              : 'bg-[#111115] border-white/[0.10] text-zinc-300 hover:bg-[#17171D] hover:border-white/[0.18]'
+                          }`}
+                        >
+                          <div className="inline-flex items-center gap-1.5 text-xs font-medium">
+                            <ImagePlus className="h-3.5 w-3.5 text-zinc-400" />
+                            <span>{isBefore ? 'Upload Before Chart' : 'Upload After Chart'}</span>
+                          </div>
+                          <span className="text-[10px] text-zinc-500">
+                            Click, drag, or press Ctrl+V to paste
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) => handleFileChange(e, slot)}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
-              {screenshotPath && (
-                <div className="relative rounded-2xl overflow-hidden border border-white/[0.08] bg-[#09090B]">
-                  <img
-                    src={screenshotPath}
-                    alt="Before entry chart"
-                    referrerPolicy="no-referrer"
-                    className="w-full max-h-44 object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setScreenshotPath('')}
-                    className="absolute top-2 right-2 p-1.5 rounded-full bg-black/70 text-white hover:bg-black cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
             </div>
           )}
 
@@ -804,7 +979,7 @@ export function TradeFormModal({
                               : st === 'RUN'
                               ? 'bg-amber-500/20 text-amber-400 border-amber-500/35'
                               : 'bg-[#F4F4F5] text-[#09090B] border-transparent'
-                            : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
+                            : 'bg-[#111115] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
                         }`}
                       >
                         {st}
@@ -813,112 +988,6 @@ export function TradeFormModal({
                   })}
                 </div>
               </div>
-
-              {status !== 'RUN' && (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div>
-                      <label className="block text-xs text-zinc-400 mb-1.5">Exit Price *</label>
-                      <input
-                        type="number"
-                        step="any"
-                        value={exitPrice}
-                        onChange={(e) => setExitPrice(e.target.value)}
-                        placeholder="0.00"
-                        className={`${STEALTH_INPUT} font-num w-full px-3.5 py-2.5 text-sm`}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-zinc-400 mb-1.5">Close Time</label>
-                      <ObsidianDatePicker
-                        includeTime
-                        fullWidth
-                        variant="modal"
-                        value={closeTimeStr}
-                        onChange={setCloseTimeStr}
-                        placeholder="Select close time"
-                        ariaLabel="Close Time"
-                        triggerClassName="rounded-[14px] px-3.5 py-2.5"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    <div>
-                      <div className="flex items-center justify-between mb-1.5">
-                        <label className="text-xs text-zinc-400">Fee ($)</label>
-                        <div className="flex gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleAutoFee('maker')}
-                            className="text-[10px] text-zinc-400 hover:text-[#F4F4F5] underline cursor-pointer"
-                          >
-                            Maker
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleAutoFee('taker')}
-                            className="text-[10px] text-zinc-400 hover:text-[#F4F4F5] underline cursor-pointer"
-                          >
-                            Taker
-                          </button>
-                        </div>
-                      </div>
-                      <input
-                        type="number"
-                        step="any"
-                        value={feeDollar}
-                        onChange={(e) => setFeeDollar(e.target.value)}
-                        className={`${STEALTH_INPUT} font-num w-full px-3.5 py-2.5 text-sm`}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs text-zinc-400 mb-1.5">Funding ($)</label>
-                      <input
-                        type="number"
-                        step="any"
-                        value={fundingDollar}
-                        onChange={(e) => setFundingDollar(e.target.value)}
-                        className={`${STEALTH_INPUT} font-num w-full px-3.5 py-2.5 text-sm`}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Preview Calculated PnL */}
-                  <div className="grid grid-cols-3 gap-2.5 rounded-2xl bg-[#09090B] border border-white/[0.06] p-3.5">
-                    <div>
-                      <div className="text-[11px] text-zinc-500">Est. Net PnL</div>
-                      <div
-                        className={`font-num text-sm font-semibold mt-0.5 ${
-                          computedOutcome.pnlDollar > 0
-                            ? 'text-emerald-400'
-                            : computedOutcome.pnlDollar < 0
-                            ? 'text-rose-400'
-                            : 'text-zinc-300'
-                        }`}
-                      >
-                        {formatMoney(computedOutcome.pnlDollar, data.settings.displayCurrency, privacyMode, {
-                          signed: true,
-                        })}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] text-zinc-500">R-Multiple</div>
-                      <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
-                        {computedOutcome.pnlRMultiple > 0 ? '+' : ''}
-                        {computedOutcome.pnlRMultiple.toFixed(2)}R
-                      </div>
-                    </div>
-                    <div>
-                      <div className="text-[11px] text-zinc-500">Account %</div>
-                      <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
-                        {computedOutcome.pnlPercent > 0 ? '+' : ''}
-                        {computedOutcome.pnlPercent.toFixed(2)}%
-                      </div>
-                    </div>
-                  </div>
-                </>
-              )}
 
               <div>
                 <label className="block text-xs text-zinc-400 mb-1.5">Execution Grade</label>
@@ -931,7 +1000,7 @@ export function TradeFormModal({
                       className={`px-3.5 py-1.5 rounded-xl font-num text-xs font-semibold border transition-colors cursor-pointer ${
                         grade === g
                           ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
-                          : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
+                          : 'bg-[#111115] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
                       }`}
                     >
                       {g}
@@ -951,7 +1020,7 @@ export function TradeFormModal({
                       className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
                         emotionAfter === emo
                           ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
-                          : 'bg-[#111115] border-white/[0.07] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
+                          : 'bg-[#111115] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
                       }`}
                     >
                       {emo}
@@ -971,15 +1040,48 @@ export function TradeFormModal({
                 />
               </div>
 
-              <div>
-                <label className="block text-xs text-zinc-400 mb-1.5">After Chart Screenshot</label>
-                <label className="flex items-center justify-center gap-2 h-[38px] px-3.5 rounded-[14px] bg-[#111115] border border-white/[0.07] text-xs text-zinc-300 hover:bg-[#17171D] transition-colors cursor-pointer">
-                  <ImagePlus className="h-3.5 w-3.5" />
-                  {afterScreenshotPath ? 'Replace After Image' : 'Upload After Chart'}
+              <div
+                onDragEnter={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragOverSlot('AFTER');
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragOverSlot('AFTER');
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setDragOverSlot((cur) => (cur === 'AFTER' ? null : cur));
+                  }
+                }}
+                onDrop={(e) => handleDropChart(e, 'AFTER')}
+              >
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="block text-xs text-zinc-400">After Chart Screenshot</label>
+                  <span className="font-num text-[10px] text-zinc-500">Ctrl+V ready</span>
+                </div>
+                <label
+                  className={`flex flex-col items-center justify-center gap-1 min-h-[64px] px-3.5 py-2.5 rounded-[14px] border border-dashed text-center transition-colors cursor-pointer ${
+                    dragOverSlot === 'AFTER'
+                      ? 'bg-[#191922] border-white/40 text-white'
+                      : 'bg-[#111115] border-white/[0.10] text-zinc-300 hover:bg-[#17171D] hover:border-white/[0.18]'
+                  }`}
+                >
+                  <div className="inline-flex items-center gap-2 text-xs font-medium">
+                    <ImagePlus className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>{afterScreenshotPath ? 'Replace After Image' : 'Upload After Chart'}</span>
+                  </div>
+                  <span className="text-[10px] text-zinc-500">
+                    Click, drag, or press Ctrl+V to paste
+                  </span>
                   <input
                     type="file"
                     accept="image/*"
-                    onChange={(e) => handleFileChange(e, setAfterScreenshotPath)}
+                    onChange={(e) => handleFileChange(e, 'AFTER')}
                     className="hidden"
                   />
                 </label>
@@ -994,6 +1096,7 @@ export function TradeFormModal({
                     <button
                       type="button"
                       onClick={() => setAfterScreenshotPath('')}
+                      aria-label="Remove After chart"
                       className="absolute top-2 right-2 p-1.5 rounded-full bg-black/70 text-white hover:bg-black cursor-pointer"
                     >
                       <X className="h-3.5 w-3.5" />
@@ -1038,6 +1141,22 @@ export function TradeFormModal({
             </button>
           </div>
         </div>
+        {/* Subtle Paste / Drop Confirmation Toast */}
+        <AnimatePresence>
+          {pasteToast && (
+            <motion.div
+              key="chart-paste-toast"
+              initial={{ opacity: 0, y: 8, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 6, scale: 0.96 }}
+              transition={{ duration: 0.16, ease: 'easeOut' }}
+              className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#18181F]/95 border border-emerald-500/30 text-xs font-medium text-emerald-400 shadow-2xl backdrop-blur-md whitespace-nowrap"
+            >
+              <Check className="h-3.5 w-3.5 shrink-0" />
+              <span>{pasteToast}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </motion.div>
     </motion.div>
   );

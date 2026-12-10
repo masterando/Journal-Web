@@ -1,6 +1,102 @@
 import { DisplayCurrency } from '../types/journal';
 
-export const IDR_RATE = 16000;
+export const DEFAULT_IDR_RATE = 16000;
+const IDR_RATE_STORAGE_KEY = 'journal_live_idr_rate';
+const IDR_RATE_CACHE_TTL_MS = 30 * 60 * 1000;
+const IDR_RATE_ENDPOINT = 'https://open.er-api.com/v6/latest/USD';
+
+interface CachedIdrRate {
+  rate: number;
+  updatedAt: number;
+}
+
+function readCachedIdrRate(): CachedIdrRate | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(IDR_RATE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedIdrRate>;
+    if (
+      typeof parsed.rate === 'number' &&
+      Number.isFinite(parsed.rate) &&
+      parsed.rate > 10000
+    ) {
+      const updatedAt =
+        typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
+          ? parsed.updatedAt
+          : 0;
+      return { rate: parsed.rate, updatedAt };
+    }
+  } catch {
+    // Ignore invalid cache entries and fall back to default rate
+  }
+  return null;
+}
+
+const initialCachedIdr = readCachedIdrRate();
+let currentIdrRate: number = initialCachedIdr?.rate ?? DEFAULT_IDR_RATE;
+let lastIdrRateUpdatedAt: number = initialCachedIdr?.updatedAt ?? 0;
+let inFlightIdrRefresh: Promise<number> | null = null;
+
+export function getLiveIdrRate(): number {
+  return currentIdrRate;
+}
+
+export async function refreshLiveIdrRate(force = false): Promise<number> {
+  const now = Date.now();
+  if (
+    !force &&
+    lastIdrRateUpdatedAt > 0 &&
+    now - lastIdrRateUpdatedAt < IDR_RATE_CACHE_TTL_MS
+  ) {
+    return currentIdrRate;
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return currentIdrRate;
+  }
+
+  if (inFlightIdrRefresh && !force) {
+    return inFlightIdrRefresh;
+  }
+
+  const runFetch = async (): Promise<number> => {
+    try {
+      const res = await fetch(IDR_RATE_ENDPOINT, {
+        cache: 'no-store',
+      });
+      if (!res.ok) return currentIdrRate;
+      const json = (await res.json()) as { rates?: { IDR?: unknown } };
+      const fetchedRate = Number(json?.rates?.IDR);
+      if (Number.isFinite(fetchedRate) && fetchedRate > 10000) {
+        const updatedAt = Date.now();
+        currentIdrRate = fetchedRate;
+        lastIdrRateUpdatedAt = updatedAt;
+        try {
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(
+              IDR_RATE_STORAGE_KEY,
+              JSON.stringify({ rate: fetchedRate, updatedAt })
+            );
+          }
+        } catch {
+          // Ignore storage write failures
+        }
+      }
+    } catch {
+      // Offline or network error: retain cached rate or DEFAULT_IDR_RATE
+    }
+    return currentIdrRate;
+  };
+
+  const promise = runFetch().finally(() => {
+    if (inFlightIdrRefresh === promise) {
+      inFlightIdrRefresh = null;
+    }
+  });
+  inFlightIdrRefresh = promise;
+  return promise;
+}
 
 export function formatMoney(
   usdValue: number,
@@ -15,7 +111,7 @@ export function formatMoney(
     return '•••••';
   }
 
-  const val = currency === 'IDR' ? usdValue * IDR_RATE : usdValue;
+  const val = currency === 'IDR' ? usdValue * currentIdrRate : usdValue;
   const abs = Math.abs(val);
   const sign = val < 0 ? '-' : signed && val > 0 ? '+' : '';
 

@@ -96,8 +96,38 @@ export function MarketTab({
       return false;
     }
   });
+  const [hoveredCompactId, setHoveredCompactId] = useState<string | null>(null);
+  const hoverIntentTimerRef = useRef<number | null>(null);
+
+  const clearHoverIntent = () => {
+    if (hoverIntentTimerRef.current) {
+      window.clearTimeout(hoverIntentTimerRef.current);
+      hoverIntentTimerRef.current = null;
+    }
+    setHoveredCompactId(null);
+  };
+
+  const handleCardMouseEnter = (tradeId: string) => {
+    if (!compactCards) return;
+    if (hoverIntentTimerRef.current) {
+      window.clearTimeout(hoverIntentTimerRef.current);
+    }
+    hoverIntentTimerRef.current = window.setTimeout(() => {
+      setHoveredCompactId(tradeId);
+      hoverIntentTimerRef.current = null;
+    }, 70);
+  };
+
+  const handleCardMouseLeave = (tradeId: string) => {
+    if (hoverIntentTimerRef.current) {
+      window.clearTimeout(hoverIntentTimerRef.current);
+      hoverIntentTimerRef.current = null;
+    }
+    setHoveredCompactId((prev) => (prev === tradeId ? null : prev));
+  };
 
   const toggleCompactCards = () => {
+    clearHoverIntent();
     setCompactCards((prev) => {
       const next = !prev;
       try {
@@ -121,6 +151,7 @@ export function MarketTab({
     return () => {
       if (snackbarTimerRef.current) window.clearTimeout(snackbarTimerRef.current);
       if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
+      if (hoverIntentTimerRef.current) window.clearTimeout(hoverIntentTimerRef.current);
     };
   }, []);
 
@@ -622,7 +653,7 @@ export function MarketTab({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={t(lang, 'searchPlaceholder')}
+            placeholder="Search"
             className="w-full h-9 pl-9 pr-3 text-xs rounded-xl bg-[#1A1A20] border border-white/[0.12] text-[#F4F4F5] placeholder:text-zinc-500 hover:border-white/[0.18] focus:outline-none focus:border-white/25 transition-colors"
           />
         </div>
@@ -747,17 +778,28 @@ export function MarketTab({
             aria-pressed={compactCards}
             title="Compact Mode"
             aria-label="Toggle Compact Mode"
-            className={`tap-press h-9 w-9 rounded-full flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+            className={`tap-press h-9 w-9 rounded-full flex items-center justify-center transition-colors duration-200 shrink-0 cursor-pointer ${
               compactCards
                 ? 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
                 : 'bg-[#1A1A20] border border-white/[0.12] text-zinc-400 hover:text-zinc-100 hover:border-white/[0.18]'
             }`}
           >
-            {compactCards ? (
-              <Maximize2 className="h-4 w-4" />
-            ) : (
-              <Minimize2 className="h-4 w-4" />
-            )}
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.span
+                key={compactCards ? 'expand-icon' : 'collapse-icon'}
+                initial={{ opacity: 0, scale: 0.8, rotate: 90 }}
+                animate={{ opacity: 1, scale: 1, rotate: compactCards ? 180 : 0 }}
+                exit={{ opacity: 0, scale: 0.8, rotate: 90 }}
+                transition={{ duration: 0.18, ease: 'easeOut' }}
+                className="flex items-center justify-center"
+              >
+                {compactCards ? (
+                  <Maximize2 className="h-4 w-4" />
+                ) : (
+                  <Minimize2 className="h-4 w-4" />
+                )}
+              </motion.span>
+            </AnimatePresence>
           </button>
 
           <button
@@ -792,7 +834,7 @@ export function MarketTab({
         </div>
       ) : (
         <div
-          className={`grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 ${
+          className={`grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 items-start ${
             compactCards ? 'gap-3' : 'gap-4'
           }`}
         >
@@ -814,19 +856,47 @@ export function MarketTab({
               tr.status === 'RUN' ? latestMtm?.unrealizedPnlPercent ?? 0 : tr.pnlPercent;
             const tags = parseTags(tr.tags);
             const cardFlash = cardFlashDirs[tr.id];
+            const waveDelay = idx < 12 ? idx * 0.014 : 0;
+            const isCompactHovered = compactCards && hoveredCompactId === tr.id;
+            const pnlGlowClass =
+              displayPnl > 0
+                ? 'bg-[linear-gradient(to_left,rgba(16,185,129,0.08),transparent)]'
+                : displayPnl < 0
+                ? 'bg-[linear-gradient(to_left,rgba(244,63,94,0.08),transparent)]'
+                : 'bg-[linear-gradient(to_left,rgba(255,255,255,0.04),transparent)]';
 
             return (
               <motion.div
                 key={tr.id}
+                layout={idx < 15 ? 'position' : undefined}
+                layoutDependency={compactCards}
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{
-                  duration: 0.2,
-                  ease: obsidianEase,
-                  delay: Math.min(idx * 0.02, 0.22),
-                }}
+                transition={
+                  idx < 15
+                    ? {
+                        opacity: {
+                          duration: 0.2,
+                          ease: obsidianEase,
+                          delay: Math.min(idx * 0.02, 0.22),
+                        },
+                        y: {
+                          duration: 0.2,
+                          ease: obsidianEase,
+                          delay: Math.min(idx * 0.02, 0.22),
+                        },
+                        layout: { type: 'spring', stiffness: 420, damping: 34 },
+                      }
+                    : {
+                        duration: 0.2,
+                        ease: obsidianEase,
+                        delay: Math.min(idx * 0.02, 0.22),
+                      }
+                }
                 role="button"
                 tabIndex={0}
+                onMouseEnter={() => handleCardMouseEnter(tr.id)}
+                onMouseLeave={() => handleCardMouseLeave(tr.id)}
                 onClick={() => onSelectTrade(tr.id)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -834,7 +904,7 @@ export function MarketTab({
                     onSelectTrade(tr.id);
                   }
                 }}
-                className={`rounded-2xl bg-[#15151A] border ${
+                className={`group relative overflow-hidden rounded-2xl bg-[#15151A] border ${
                   tr.status === 'RUN'
                     ? 'run-card-breath border-white/65 hover:border-white/90 shadow-[0_0_0_1px_rgba(255,255,255,0.08)]'
                     : 'border-white/[0.09] hover:border-white/[0.15]'
@@ -842,8 +912,14 @@ export function MarketTab({
                   compactCards ? 'p-3' : 'p-4'
                 } flex flex-col hover:bg-[#1A1A20] transition-all duration-200 ease-out motion-safe:hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.45)] cursor-pointer text-left`}
               >
+                {/* Subtle PnL Edge Glow on Hover */}
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-y-0 right-0 w-2/5 opacity-0 group-hover:opacity-100 transition-opacity duration-200 ${pnlGlowClass}`}
+                />
+
                 {/* Tier 1: Header */}
-                <div className="flex items-start justify-between gap-3">
+                <div className="relative z-10 flex items-start justify-between gap-3">
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center min-w-0">
                       <span className="font-num font-bold text-base text-[#F4F4F5] truncate">
@@ -884,6 +960,31 @@ export function MarketTab({
 
                       {compactCards && tr.status === 'RUN' && (
                         <>
+                          <AnimatePresence initial={false}>
+                            {isCompactHovered && (
+                              <motion.span
+                                key="compact-mtm-slide"
+                                initial={{ opacity: 0, width: 0, x: -6 }}
+                                animate={{ opacity: 1, width: 'auto', x: 0 }}
+                                exit={{ opacity: 0, width: 0, x: -6 }}
+                                transition={{ duration: 0.16, ease: 'easeOut' }}
+                                className="inline-flex overflow-hidden shrink-0"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPendingDetailAction('MTM');
+                                    onSelectTrade(tr.id);
+                                  }}
+                                  title="Update Mark-to-Market"
+                                  className="tap-press whitespace-nowrap inline-flex items-center leading-tight px-1.5 py-0.5 rounded-md font-num text-[10px] font-semibold bg-[#22222A] text-zinc-200 hover:bg-[#2B2B35] hover:text-white border border-white/[0.10] cursor-pointer"
+                                >
+                                  MTM
+                                </button>
+                              </motion.span>
+                            )}
+                          </AnimatePresence>
                           <button
                             type="button"
                             disabled={tr.isBreakevenMoved}
@@ -961,6 +1062,45 @@ export function MarketTab({
                   </div>
                 </div>
 
+                {/* Hover Peek Strip in Compact Mode */}
+                <AnimatePresence initial={false}>
+                  {isCompactHovered && (
+                    <motion.div
+                      key="compact-hover-peek"
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={{ duration: 0.16, ease: 'easeOut' }}
+                      className="relative z-10 overflow-hidden"
+                    >
+                      <div className="pt-2 mt-2 border-t border-white/[0.06] flex items-center gap-1.5 text-[11px] text-zinc-400 truncate">
+                        <span className="font-num text-zinc-300 shrink-0">
+                          {formatPrice(tr.entryPrice)} →{' '}
+                          {tr.status === 'RUN'
+                            ? latestMtm
+                              ? formatPrice(latestMtm.markPrice)
+                              : 'Open'
+                            : formatPrice(tr.exitPrice)}
+                        </span>
+                        <span className="text-zinc-700 shrink-0">·</span>
+                        <span className="truncate">{tr.strategy || 'No Strategy'}</span>
+                        <span className="text-zinc-700 shrink-0">·</span>
+                        <span
+                          className={`shrink-0 ${
+                            tr.ruleCheck === 'FULL'
+                              ? 'text-emerald-400/90'
+                              : tr.ruleCheck === 'PARTIAL'
+                              ? 'text-amber-400/90'
+                              : 'text-rose-400/90'
+                          }`}
+                        >
+                          {formatRuleCheckLabel(tr.ruleCheck)}
+                        </span>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
                 <AnimatePresence initial={false}>
                   {!compactCards && (
                     <motion.div
@@ -968,8 +1108,8 @@ export function MarketTab({
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: 'auto' }}
                       exit={{ opacity: 0, height: 0 }}
-                      transition={{ duration: 0.18, ease: 'easeOut' }}
-                      className="overflow-hidden flex-1 flex flex-col justify-between"
+                      transition={{ duration: 0.18, delay: waveDelay, ease: 'easeOut' }}
+                      className="relative z-10 overflow-hidden flex-1 flex flex-col justify-between"
                     >
                       <div className="pt-3 flex-1 flex flex-col justify-between gap-3">
                         {/* Tier 2: Metrics & Meta */}

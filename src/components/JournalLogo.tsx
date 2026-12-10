@@ -15,75 +15,41 @@ export function JournalLogo({ size = 32, className = '' }: JournalLogoProps) {
       aria-label="Journal logo"
       role="img"
     >
-      {/* Flush rounded-square container (no outer padding) */}
+      {/* Outer rounded dark squircle container */}
       <rect
-        x="1.5"
-        y="1.5"
-        width="61"
-        height="61"
+        x="2"
+        y="2"
+        width="60"
+        height="60"
         rx="16"
-        fill="#141417"
-        stroke="#F4F4F5"
-        strokeWidth="2.2"
+        fill="#18181D"
+        stroke="rgba(255,255,255,0.16)"
+        strokeWidth="1.4"
       />
 
-      {/* Left candlestick (slightly lower, matte black body with crisp white border) */}
+      {/* Left candlestick (shorter, positioned slightly lower) */}
       <line
         x1="22"
-        y1="20"
+        y1="19"
         x2="22"
-        y2="27"
+        y2="50"
         stroke="#F4F4F5"
-        strokeWidth="2.2"
-        strokeLinecap="round"
+        strokeWidth="3.5"
+        strokeLinecap="butt"
       />
-      <line
-        x1="22"
-        y1="45"
-        x2="22"
-        y2="51"
-        stroke="#F4F4F5"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-      />
-      <rect
-        x="16.5"
-        y="27"
-        width="11"
-        height="18"
-        rx="2.5"
-        fill="#09090B"
-        stroke="#F4F4F5"
-        strokeWidth="2.2"
-      />
+      <rect x="15.5" y="26" width="13" height="17" rx="3.5" fill="#F4F4F5" />
 
-      {/* Right candlestick (slightly higher, solid crisp white body) */}
+      {/* Right candlestick (taller, positioned slightly higher) */}
       <line
         x1="42"
-        y1="13"
+        y1="11"
         x2="42"
-        y2="19"
+        y2="52"
         stroke="#F4F4F5"
-        strokeWidth="2.2"
-        strokeLinecap="round"
+        strokeWidth="3.5"
+        strokeLinecap="butt"
       />
-      <line
-        x1="42"
-        y1="38"
-        x2="42"
-        y2="45"
-        stroke="#F4F4F5"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-      />
-      <rect
-        x="36.5"
-        y="19"
-        width="11"
-        height="19"
-        rx="2.5"
-        fill="#F4F4F5"
-      />
+      <rect x="35.5" y="17.5" width="13" height="27" rx="3.5" fill="#F4F4F5" />
     </svg>
   );
 }

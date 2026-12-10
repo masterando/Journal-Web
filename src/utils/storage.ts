@@ -7,6 +7,16 @@ import {
   TradeSide,
   TradeStatus,
 } from '../types/journal';
+import {
+  canOffloadImagesToIdb,
+  deleteImageFromIdb,
+  extractIdbImageKey,
+  getKnownIdbKeys,
+  hasLoadedKnownIdbKeys,
+  isIdbImagePointer,
+  saveImageToIdb,
+  toIdbImagePointer,
+} from './imageStore';
 
 export const STORAGE_KEY = 'journal_obsidian_v9_data';
 
@@ -639,29 +649,144 @@ export function normalizeBackupData(raw: unknown): JournalDataV9 {
   };
 }
 
+export function getTradeImageIdbKey(tradeId: string, slot: 'before' | 'after'): string {
+  return `${tradeId}_${slot}`;
+}
+
+function safeSetLocalStorage(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch (err) {
+    // Gracefully handle QuotaExceededError or restricted storage environments without crashing
+    console.warn('Unable to write journal data to localStorage:', err);
+  }
+}
+
+export function getLocalStorageJournalBytes(): number {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY) ?? '';
+    return new Blob([raw]).size;
+  } catch {
+    return 0;
+  }
+}
+
+export function hydrateJournalDataWithImages(
+  data: JournalDataV9,
+  imageMap: Record<string, string>
+): { data: JournalDataV9; changed: boolean } {
+  let changed = false;
+
+  const hydratedTrades = data.trades.map((tr) => {
+    let nextBefore = tr.screenshotPath;
+    let nextAfter = tr.afterScreenshotPath;
+    let tradeChanged = false;
+
+    if (isIdbImagePointer(nextBefore)) {
+      const key = extractIdbImageKey(nextBefore);
+      nextBefore = imageMap[key] ?? '';
+      tradeChanged = true;
+    }
+
+    if (isIdbImagePointer(nextAfter)) {
+      const key = extractIdbImageKey(nextAfter);
+      nextAfter = imageMap[key] ?? '';
+      tradeChanged = true;
+    }
+
+    if (!tradeChanged) return tr;
+    changed = true;
+    return {
+      ...tr,
+      screenshotPath: nextBefore,
+      afterScreenshotPath: nextAfter,
+    };
+  });
+
+  if (!changed) {
+    return { data, changed: false };
+  }
+
+  return {
+    data: {
+      ...data,
+      trades: hydratedTrades,
+    },
+    changed: true,
+  };
+}
+
 export function loadJournalData(): JournalDataV9 {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       const seed = createSeedData();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+      safeSetLocalStorage(STORAGE_KEY, JSON.stringify(seed));
       return seed;
     }
     return normalizeBackupData(JSON.parse(raw));
   } catch {
     const seed = createSeedData();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(seed));
+    safeSetLocalStorage(STORAGE_KEY, JSON.stringify(seed));
     return seed;
   }
 }
 
 export function saveJournalData(data: JournalDataV9): void {
+  const offloadToIdb = canOffloadImagesToIdb();
+  const activeIdbKeys = new Set<string>();
+
+  const storageTrades = offloadToIdb
+    ? data.trades.map((tr) => {
+        let storageBefore = tr.screenshotPath;
+        let storageAfter = tr.afterScreenshotPath;
+        let changed = false;
+
+        if (storageBefore && storageBefore.startsWith('data:image/')) {
+          const key = getTradeImageIdbKey(tr.id, 'before');
+          activeIdbKeys.add(key);
+          void saveImageToIdb(key, storageBefore);
+          storageBefore = toIdbImagePointer(key);
+          changed = true;
+        } else if (isIdbImagePointer(storageBefore)) {
+          activeIdbKeys.add(extractIdbImageKey(storageBefore));
+        }
+
+        if (storageAfter && storageAfter.startsWith('data:image/')) {
+          const key = getTradeImageIdbKey(tr.id, 'after');
+          activeIdbKeys.add(key);
+          void saveImageToIdb(key, storageAfter);
+          storageAfter = toIdbImagePointer(key);
+          changed = true;
+        } else if (isIdbImagePointer(storageAfter)) {
+          activeIdbKeys.add(extractIdbImageKey(storageAfter));
+        }
+
+        if (!changed) return tr;
+        return {
+          ...tr,
+          screenshotPath: storageBefore,
+          afterScreenshotPath: storageAfter,
+        };
+      })
+    : data.trades;
+
+  // Prune any orphaned screenshots in IndexedDB after edits, deletes, restores, or resets
+  if (offloadToIdb && hasLoadedKnownIdbKeys()) {
+    for (const existingKey of getKnownIdbKeys()) {
+      if (!activeIdbKeys.has(existingKey)) {
+        void deleteImageFromIdb(existingKey);
+      }
+    }
+  }
+
   const payload: JournalDataV9 = {
     ...data,
     version: 9,
     exportedAt: Date.now(),
+    trades: storageTrades,
   };
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+  safeSetLocalStorage(STORAGE_KEY, JSON.stringify(payload));
 }
 
 export function createEmptyFreshData(): JournalDataV9 {

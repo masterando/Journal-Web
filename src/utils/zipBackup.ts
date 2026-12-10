@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import { JournalDataV9 } from '../types/journal';
+import { isIdbImagePointer } from './imageStore';
 import { normalizeBackupData } from './storage';
 
 const DATA_IMAGE_RE = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/;
@@ -61,6 +62,8 @@ export async function exportFullZipBackup(data: JournalDataV9): Promise<ZipExpor
       zip.file(relPath, beforeMatch[2], { base64: true });
       screenshotPath = relPath;
       photoCount++;
+    } else if (isIdbImagePointer(screenshotPath)) {
+      screenshotPath = '';
     }
 
     const afterMatch = afterScreenshotPath.match(DATA_IMAGE_RE);
@@ -70,6 +73,8 @@ export async function exportFullZipBackup(data: JournalDataV9): Promise<ZipExpor
       zip.file(relPath, afterMatch[2], { base64: true });
       afterScreenshotPath = relPath;
       photoCount++;
+    } else if (isIdbImagePointer(afterScreenshotPath)) {
+      afterScreenshotPath = '';
     }
 
     return {

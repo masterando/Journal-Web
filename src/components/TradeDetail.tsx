@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   AlertCircle,
@@ -7,11 +7,15 @@ import {
   CheckCircle2,
   ExternalLink,
   Layers,
+  Maximize2,
   Pencil,
   RefreshCw,
   ShieldCheck,
   Sparkles,
   Trash2,
+  X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { reviewSingleTradeWithAiCoach } from '../services/aiCoach';
 import {
@@ -69,6 +73,31 @@ export function TradeDetail({
   const [chartTab, setChartTab] = useState<'BEFORE' | 'AFTER' | 'SPLIT'>('BEFORE');
   const [splitPos, setSplitPos] = useState(50);
   const [hoveredMtmId, setHoveredMtmId] = useState<string | null>(null);
+  const [lightboxChart, setLightboxChart] = useState<'BEFORE' | 'AFTER' | 'SPLIT' | null>(null);
+  const [lightboxZoomed, setLightboxZoomed] = useState(false);
+  const [panOrigin, setPanOrigin] = useState({ x: 50, y: 50 });
+
+  const openLightbox = (mode: 'BEFORE' | 'AFTER' | 'SPLIT') => {
+    setLightboxZoomed(false);
+    setPanOrigin({ x: 50, y: 50 });
+    setLightboxChart(mode);
+  };
+
+  const closeLightbox = useCallback(() => {
+    setLightboxChart(null);
+    setLightboxZoomed(false);
+  }, []);
+
+  useEffect(() => {
+    if (!lightboxChart) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        closeLightbox();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [lightboxChart, closeLightbox]);
 
   // MTM state
   const [mtmPrice, setMtmPrice] = useState('');
@@ -124,6 +153,33 @@ export function TradeDetail({
 
   const remainingPct = getRemainingPositionPercent(trade.id, data.partialExits);
   const priorRealizedPartials = tradePartials.reduce((s, p) => s + p.realizedPnlDollar, 0);
+
+  const quickClosePreview = useMemo(() => {
+    if (activeAction !== 'CLOSE' || priorRealizedPartials === 0) return null;
+    const exit = Number(closeExitPrice);
+    if (!Number.isFinite(exit) || exit <= 0) return null;
+    return calculateTradePnlFromExit({
+      accountBalanceAtEntry: trade.accountBalanceAtEntry,
+      riskPercent: trade.riskPercent,
+      entryPrice: trade.entryPrice,
+      stopLossPrice: trade.stopLossPrice,
+      exitPrice: exit,
+      side: trade.side,
+      leverage: trade.leverage,
+      feeDollar: Number(closeFee) || 0,
+      fundingDollar: Number(closeFunding) || 0,
+      remainingPercent: remainingPct,
+      priorRealizedPnl: priorRealizedPartials,
+    });
+  }, [
+    activeAction,
+    priorRealizedPartials,
+    closeExitPrice,
+    closeFee,
+    closeFunding,
+    trade,
+    remainingPct,
+  ]);
 
   const sizing = calculatePositionSizing({
     accountBalance: trade.accountBalanceAtEntry,
@@ -962,6 +1018,15 @@ export function TradeDetail({
                   <span className="absolute top-3 right-3 px-2 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold text-zinc-200">
                     Before
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => openLightbox('SPLIT')}
+                    title="Expand split comparison fullscreen"
+                    aria-label="Expand Split chart comparison fullscreen"
+                    className="tap-press absolute bottom-3 right-3 p-1.5 rounded-xl bg-black/70 border border-white/[0.12] text-zinc-300 hover:text-white hover:bg-black/90 backdrop-blur-sm transition-colors cursor-pointer"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
                 </div>
                 <input
                   type="range"
@@ -974,15 +1039,27 @@ export function TradeDetail({
                 />
               </div>
             ) : (
-              <div className="flex-1 min-h-[260px] flex items-center justify-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] overflow-hidden p-4">
+              <div className="relative flex-1 min-h-[260px] flex items-center justify-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] overflow-hidden p-4">
                 {chartTab === 'BEFORE' ? (
                   trade.screenshotPath ? (
-                    <img
-                      src={trade.screenshotPath}
-                      alt="Before trade chart"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full max-h-[420px] object-contain"
-                    />
+                    <>
+                      <img
+                        src={trade.screenshotPath}
+                        alt="Before trade chart"
+                        referrerPolicy="no-referrer"
+                        onClick={() => openLightbox('BEFORE')}
+                        className="w-full h-full max-h-[420px] object-contain cursor-zoom-in"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => openLightbox('BEFORE')}
+                        title="Expand chart fullscreen"
+                        aria-label="Expand Before chart fullscreen"
+                        className="tap-press absolute top-3 right-3 p-1.5 rounded-xl bg-black/70 border border-white/[0.12] text-zinc-300 hover:text-white hover:bg-black/90 backdrop-blur-sm transition-colors cursor-pointer"
+                      >
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      </button>
+                    </>
                   ) : (
                     <EmptyStateCandles
                       compact
@@ -992,12 +1069,24 @@ export function TradeDetail({
                   )
                 ) : chartTab === 'AFTER' ? (
                   trade.afterScreenshotPath ? (
-                    <img
-                      src={trade.afterScreenshotPath}
-                      alt="After trade chart"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full max-h-[420px] object-contain"
-                    />
+                    <>
+                      <img
+                        src={trade.afterScreenshotPath}
+                        alt="After trade chart"
+                        referrerPolicy="no-referrer"
+                        onClick={() => openLightbox('AFTER')}
+                        className="w-full h-full max-h-[420px] object-contain cursor-zoom-in"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => openLightbox('AFTER')}
+                        title="Expand chart fullscreen"
+                        aria-label="Expand After chart fullscreen"
+                        className="tap-press absolute top-3 right-3 p-1.5 rounded-xl bg-black/70 border border-white/[0.12] text-zinc-300 hover:text-white hover:bg-black/90 backdrop-blur-sm transition-colors cursor-pointer"
+                      >
+                        <Maximize2 className="h-3.5 w-3.5" />
+                      </button>
+                    </>
                   ) : (
                     <EmptyStateCandles
                       compact
@@ -1271,6 +1360,34 @@ export function TradeDetail({
                 className="obsidian-input w-full px-3 py-2 text-xs resize-none"
               />
             </div>
+            {priorRealizedPartials !== 0 && (
+              <div className="rounded-xl bg-[#0D0D11] border border-white/[0.06] px-3 py-2 font-num text-[11px] text-zinc-400">
+                Booked Partials:{' '}
+                <span className={priorRealizedPartials >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                  {formatMoney(priorRealizedPartials, data.settings.displayCurrency, privacyMode, {
+                    signed: true,
+                  })}
+                </span>{' '}
+                · Remaining {remainingPct}% · Est. Net:{' '}
+                {quickClosePreview ? (
+                  <span
+                    className={
+                      quickClosePreview.pnlDollar > 0
+                        ? 'text-emerald-400 font-semibold'
+                        : quickClosePreview.pnlDollar < 0
+                        ? 'text-rose-400 font-semibold'
+                        : 'text-[#F4F4F5] font-semibold'
+                    }
+                  >
+                    {formatMoney(quickClosePreview.pnlDollar, data.settings.displayCurrency, privacyMode, {
+                      signed: true,
+                    })}
+                  </span>
+                ) : (
+                  <span className="text-zinc-500">—</span>
+                )}
+              </div>
+            )}
             <div className="flex gap-2.5 pt-1">
               <button
                 type="button"
@@ -1339,6 +1456,201 @@ export function TradeDetail({
         onRunAnalysis={handleRunTradeReview}
         onClose={() => setAiReviewOpen(false)}
       />
+
+      {/* Fullscreen Chart Zoom Lightbox */}
+      <AnimatePresence>
+        {lightboxChart && (
+          <motion.div
+            key="chart-zoom-lightbox"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.18, ease: 'easeOut' }}
+            onClick={closeLightbox}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Fullscreen chart viewer"
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/90 backdrop-blur-md p-4 select-none"
+          >
+            {/* Floating Before | After | Split switcher when both charts exist */}
+            {trade.screenshotPath && trade.afterScreenshotPath && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="fixed top-4 left-1/2 -translate-x-1/2 z-10 inline-flex rounded-full bg-[#141419]/95 border border-white/[0.12] p-0.5 shadow-2xl backdrop-blur-md"
+              >
+                {(['BEFORE', 'AFTER', 'SPLIT'] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => {
+                      setLightboxChart(mode);
+                      setLightboxZoomed(false);
+                      setPanOrigin({ x: 50, y: 50 });
+                    }}
+                    className={`px-3.5 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                      lightboxChart === mode
+                        ? 'bg-[#F4F4F5] text-[#09090B]'
+                        : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    {mode === 'BEFORE' ? 'Before' : mode === 'AFTER' ? 'After' : 'Split'}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Top-Right Zoom Toggle (Before/After) + Close Controls */}
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="fixed top-4 right-4 z-10 flex items-center gap-2"
+            >
+              {lightboxChart !== 'SPLIT' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLightboxZoomed((z) => {
+                      if (z) setPanOrigin({ x: 50, y: 50 });
+                      return !z;
+                    });
+                  }}
+                  title={lightboxZoomed ? 'Zoom out (1x)' : 'Zoom in (1.75x)'}
+                  aria-label={lightboxZoomed ? 'Zoom out' : 'Zoom in'}
+                  className="tap-press inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#141419]/95 border border-white/[0.12] font-num text-xs font-medium text-zinc-200 hover:text-white hover:bg-[#1E1E26] transition-colors cursor-pointer"
+                >
+                  {lightboxZoomed ? (
+                    <ZoomOut className="h-3.5 w-3.5" />
+                  ) : (
+                    <ZoomIn className="h-3.5 w-3.5" />
+                  )}
+                  <span>{lightboxZoomed ? '1.75x' : '1x'}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={closeLightbox}
+                title="Close (Esc)"
+                aria-label="Close fullscreen chart"
+                className="tap-press p-2 rounded-full bg-[#141419]/95 border border-white/[0.12] text-zinc-300 hover:text-white hover:bg-[#1E1E26] transition-colors cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {lightboxChart === 'SPLIT' && trade.screenshotPath && trade.afterScreenshotPath ? (
+              /* Fullscreen Split Comparison */
+              <motion.div
+                key="lightbox-split-view"
+                initial={{ opacity: 0, scale: 0.96 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.96 }}
+                transition={{ duration: 0.2, ease: obsidianEase }}
+                onClick={(e) => e.stopPropagation()}
+                className="max-w-[92vw] w-full flex flex-col gap-3 pt-8"
+              >
+                <div className="relative w-full h-[80vh] rounded-2xl overflow-hidden bg-[#09090B] border border-white/[0.10] shadow-2xl select-none">
+                  <img
+                    src={trade.screenshotPath}
+                    alt="Before trade chart fullscreen"
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    className="absolute inset-0 w-full h-full object-contain"
+                  />
+                  <div
+                    className="absolute inset-0 overflow-hidden"
+                    style={{ clipPath: `inset(0 ${100 - splitPos}% 0 0)` }}
+                  >
+                    <img
+                      src={trade.afterScreenshotPath}
+                      alt="After trade chart fullscreen"
+                      referrerPolicy="no-referrer"
+                      draggable={false}
+                      className="w-full h-full object-contain"
+                    />
+                  </div>
+                  <div
+                    className="absolute top-0 bottom-0 w-0.5 bg-[#F4F4F5] pointer-events-none"
+                    style={{ left: `${splitPos}%` }}
+                  />
+                  <span className="absolute top-3.5 left-3.5 px-2.5 py-0.5 rounded-md bg-black/75 border border-white/[0.08] text-[11px] font-semibold text-zinc-200">
+                    After
+                  </span>
+                  <span className="absolute top-3.5 right-3.5 px-2.5 py-0.5 rounded-md bg-black/75 border border-white/[0.08] text-[11px] font-semibold text-zinc-200">
+                    Before
+                  </span>
+                </div>
+                <div className="flex flex-col items-center gap-2 px-1">
+                  <input
+                    type="range"
+                    min={5}
+                    max={95}
+                    value={splitPos}
+                    onChange={(e) => setSplitPos(Number(e.target.value))}
+                    className="w-full accent-[#F4F4F5] cursor-pointer"
+                    aria-label="Fullscreen split chart comparison slider"
+                  />
+                  <div className="pointer-events-none px-3 py-1 rounded-full bg-[#141419]/85 border border-white/[0.08] text-[11px] text-zinc-400 backdrop-blur-md">
+                    Drag slider to compare · Esc to close
+                  </div>
+                </div>
+              </motion.div>
+            ) : (
+              <>
+                {/* Centered Zoomable Chart Container */}
+                <motion.div
+                  key="lightbox-single-view"
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.96 }}
+                  transition={{ duration: 0.2, ease: obsidianEase }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="relative max-w-[94vw] max-h-[88vh] overflow-auto obsidian-scroll rounded-2xl border border-white/[0.10] bg-[#09090B] shadow-2xl"
+                  onMouseMove={(e) => {
+                    if (!lightboxZoomed) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+                    const y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
+                    setPanOrigin({ x, y });
+                  }}
+                >
+                  <img
+                    src={lightboxChart === 'BEFORE' ? trade.screenshotPath : trade.afterScreenshotPath}
+                    alt={lightboxChart === 'BEFORE' ? 'Before trade chart fullscreen' : 'After trade chart fullscreen'}
+                    referrerPolicy="no-referrer"
+                    draggable={false}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (!lightboxZoomed) {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const x = Math.max(0, Math.min(100, ((e.clientX - rect.left) / rect.width) * 100));
+                        const y = Math.max(0, Math.min(100, ((e.clientY - rect.top) / rect.height) * 100));
+                        setPanOrigin({ x, y });
+                        setLightboxZoomed(true);
+                      } else {
+                        setLightboxZoomed(false);
+                        setPanOrigin({ x: 50, y: 50 });
+                      }
+                    }}
+                    style={{
+                      transformOrigin: `${panOrigin.x}% ${panOrigin.y}%`,
+                      transform: lightboxZoomed ? 'scale(1.75)' : 'scale(1)',
+                      transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                    }}
+                    className={`block max-w-[94vw] max-h-[88vh] object-contain ${
+                      lightboxZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                    }`}
+                  />
+                </motion.div>
+
+                <div className="pointer-events-none fixed bottom-4 left-1/2 -translate-x-1/2 px-3 py-1 rounded-full bg-[#141419]/85 border border-white/[0.08] text-[11px] text-zinc-400 backdrop-blur-md">
+                  {lightboxZoomed
+                    ? 'Move cursor to pan · Click to reset · Esc to close'
+                    : 'Click chart to zoom 1.75x · Esc to close'}
+                </div>
+              </>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
