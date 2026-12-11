@@ -140,6 +140,7 @@ export function MarketTab({
   };
 
   const [syncingMtm, setSyncingMtm] = useState(false);
+  const [syncingTradeIds, setSyncingTradeIds] = useState<Record<string, boolean>>({});
   const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const [syncSnackbar, setSyncSnackbar] = useState<{ message: string; ok: boolean } | null>(null);
   const [mtmFlashDir, setMtmFlashDir] = useState<'green' | 'red' | null>(null);
@@ -471,6 +472,84 @@ export function MarketTab({
       showSyncSnackbar(errMsg, false);
     }
     setSyncingMtm(false);
+  };
+
+  const handleSyncSingleTradeMtm = async (tr: Trade) => {
+    if (syncingTradeIds[tr.id] || tr.status !== 'RUN') return;
+    setSyncingTradeIds((prev) => ({ ...prev, [tr.id]: true }));
+    try {
+      const prevLatest = getLatestMtmForTrade(tr.id, data.mtmUpdates);
+      const prevVal = prevLatest?.unrealizedPnlDollar ?? 0;
+
+      const res = await fetchLivePrice(tr.pair, tr.marketType);
+      if (!res) {
+        showSyncSnackbar(`Live price unavailable for ${tr.pair}`, false);
+        return;
+      }
+
+      const remainingPct = getRemainingPositionPercent(tr.id, data.partialExits);
+      const calc = calculateTradePnlFromExit({
+        accountBalanceAtEntry: tr.accountBalanceAtEntry,
+        riskPercent: tr.riskPercent,
+        entryPrice: tr.entryPrice,
+        stopLossPrice: tr.stopLossPrice,
+        exitPrice: res.price,
+        side: tr.side,
+        leverage: tr.leverage,
+        feeDollar: 0,
+        fundingDollar: 0,
+        remainingPercent: remainingPct,
+        priorRealizedPnl: 0,
+      });
+
+      const newMtm: MtmUpdate = {
+        id: uid('mtm'),
+        tradeId: tr.id,
+        timestampMillis: Date.now(),
+        markPrice: res.price,
+        unrealizedPnlDollar: calc.pnlDollar,
+        unrealizedPnlR: calc.pnlRMultiple,
+        unrealizedPnlPercent: calc.pnlPercent,
+        note: `Auto-sync via ${res.source}`,
+      };
+
+      onUpdateData((prev) => ({
+        ...prev,
+        mtmUpdates: [...prev.mtmUpdates, newMtm],
+      }));
+
+      const flashDir: 'green' | 'red' =
+        calc.pnlDollar > prevVal
+          ? 'green'
+          : calc.pnlDollar < prevVal
+          ? 'red'
+          : calc.pnlDollar >= 0
+          ? 'green'
+          : 'red';
+
+      setCardFlashDirs((prev) => ({ ...prev, [tr.id]: flashDir }));
+      if (flashTimerRef.current) {
+        window.clearTimeout(flashTimerRef.current);
+      }
+      flashTimerRef.current = window.setTimeout(() => {
+        setMtmFlashDir(null);
+        setCardFlashDirs({});
+        flashTimerRef.current = null;
+      }, 600);
+
+      const priceLabel = formatPrice(res.price).replace(/,/g, '');
+      const pnlLabel = formatMoney(calc.pnlDollar, data.settings.displayCurrency, privacyMode, {
+        signed: true,
+      });
+      const rLabel = formatR(calc.pnlRMultiple);
+      showSyncSnackbar(`${tr.pair} sync @${priceLabel}-${pnlLabel}(${rLabel})`, true);
+    } finally {
+      setSyncingTradeIds((prev) => {
+        const next = { ...prev };
+        delete next[tr.id];
+        return next;
+      });
+    }
   };
 
   const handleQuickBep = (tr: Trade) => {
@@ -856,6 +935,7 @@ export function MarketTab({
               tr.status === 'RUN' ? latestMtm?.unrealizedPnlPercent ?? 0 : tr.pnlPercent;
             const tags = parseTags(tr.tags);
             const cardFlash = cardFlashDirs[tr.id];
+            const isSyncingThisTrade = Boolean(syncingTradeIds[tr.id]);
             const waveDelay = idx < 12 ? idx * 0.014 : 0;
             const isCompactHovered = compactCards && hoveredCompactId === tr.id;
             const pnlGlowClass =
@@ -961,7 +1041,7 @@ export function MarketTab({
                       {compactCards && tr.status === 'RUN' && (
                         <>
                           <AnimatePresence initial={false}>
-                            {isCompactHovered && (
+                            {(isCompactHovered || isSyncingThisTrade) && (
                               <motion.span
                                 key="compact-mtm-slide"
                                 initial={{ opacity: 0, width: 0, x: -6 }}
@@ -972,14 +1052,17 @@ export function MarketTab({
                               >
                                 <button
                                   type="button"
+                                  disabled={isSyncingThisTrade}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    setPendingDetailAction('MTM');
-                                    onSelectTrade(tr.id);
+                                    void handleSyncSingleTradeMtm(tr);
                                   }}
-                                  title="Update Mark-to-Market"
-                                  className="tap-press whitespace-nowrap inline-flex items-center leading-tight px-1.5 py-0.5 rounded-md font-num text-[10px] font-semibold bg-[#22222A] text-zinc-200 hover:bg-[#2B2B35] hover:text-white border border-white/[0.10] cursor-pointer"
+                                  title="Sync live Mark-to-Market"
+                                  className="tap-press whitespace-nowrap inline-flex items-center gap-1 leading-tight px-1.5 py-0.5 rounded-md font-num text-[10px] font-semibold bg-[#22222A] text-zinc-200 hover:bg-[#2B2B35] hover:text-white disabled:opacity-60 border border-white/[0.10] cursor-pointer"
                                 >
+                                  {isSyncingThisTrade && (
+                                    <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                                  )}
                                   MTM
                                 </button>
                               </motion.span>
@@ -1032,6 +1115,12 @@ export function MarketTab({
                         </>
                       )}
                     </div>
+
+                    {compactCards && (
+                      <div className="text-[11px] font-num text-zinc-500 pt-0.5">
+                        {formatDateTime(tr.openTimeMillis)}
+                      </div>
+                    )}
                   </div>
 
                   <div className="text-right shrink-0">
@@ -1206,12 +1295,14 @@ export function MarketTab({
                         >
                           <button
                             type="button"
-                            onClick={() => {
-                              setPendingDetailAction('MTM');
-                              onSelectTrade(tr.id);
-                            }}
-                            className="tap-press px-2 py-1 rounded-lg bg-[#22222A] text-[11px] font-medium text-zinc-200 hover:bg-[#2B2B35] hover:text-white cursor-pointer"
+                            disabled={isSyncingThisTrade}
+                            onClick={() => void handleSyncSingleTradeMtm(tr)}
+                            title="Sync live Mark-to-Market"
+                            className="tap-press inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#22222A] text-[11px] font-medium text-zinc-200 hover:bg-[#2B2B35] hover:text-white disabled:opacity-60 cursor-pointer"
                           >
+                            {isSyncingThisTrade && (
+                              <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                            )}
                             MTM
                           </button>
                           <button

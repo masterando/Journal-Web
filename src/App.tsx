@@ -945,35 +945,6 @@ export default function App() {
 
             <div className="flex items-center gap-1 shrink-0">
               <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  togglePrivacy();
-                }}
-                className={`tap-press p-1 rounded-lg cursor-pointer ${
-                  privacyMode
-                    ? 'text-[#F4F4F5] bg-white/[0.08] hover:bg-white/[0.12]'
-                    : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]'
-                }`}
-                aria-label={privacyMode ? 'Show balances' : 'Hide balances'}
-                aria-pressed={privacyMode}
-                title={privacyMode ? 'Show balances' : 'Hide balances'}
-              >
-                <AnimatePresence mode="wait" initial={false}>
-                  <motion.span
-                    key={privacyMode ? 'eye-off' : 'eye-on'}
-                    initial={{ scale: 0.75, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    exit={{ scale: 0.75, opacity: 0 }}
-                    transition={{ duration: 0.16, ease: obsidianEase }}
-                    className="flex items-center justify-center"
-                  >
-                    {privacyMode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </motion.span>
-                </AnimatePresence>
-              </button>
-
-              <button
                 ref={settingsTriggerRef}
                 type="button"
                 onClick={(e) => {
@@ -1068,7 +1039,13 @@ export default function App() {
                 aria-label="Open Settings"
                 title={t(lang, 'settings')}
               >
-                <Settings className="h-4 w-4" />
+                <span
+                  aria-hidden="true"
+                  className="h-4 w-4 flex flex-col items-center justify-center gap-[5px]"
+                >
+                  <span className="w-[18px] h-[2px] rounded-full bg-current" />
+                  <span className="w-[18px] h-[2px] rounded-full bg-current" />
+                </span>
               </button>
             </div>
           </div>
@@ -1097,6 +1074,7 @@ export default function App() {
                     initialSubPage={settingsSubPage}
                     privacyMode={privacyMode}
                     nowMillis={nowMillis}
+                    cooldownRemainingMs={riskStatus.cooldownRemainingMs}
                     cloudSync={cloudSyncControls}
                     embedded
                     openedFromHome={openedSettingsFromHome}

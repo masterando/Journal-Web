@@ -82,6 +82,7 @@ interface SettingsViewProps {
   initialSubPage: SettingsSubPage;
   privacyMode: boolean;
   nowMillis: number;
+  cooldownRemainingMs?: number;
   cloudSync: CloudSyncControls;
   embedded?: boolean;
   openedFromHome?: boolean;
@@ -97,6 +98,7 @@ export function SettingsView({
   initialSubPage,
   privacyMode,
   nowMillis,
+  cooldownRemainingMs = 0,
   cloudSync,
   embedded = false,
   openedFromHome = true,
@@ -139,6 +141,14 @@ export function SettingsView({
     return Math.max(0, savedAt + LOCK_DURATION_MS - nowMillis);
   }, [data.settings.lastRiskLimitSavedAtMillis, nowMillis]);
   const isRiskEditLocked = lockRemainingMs > 0;
+  const isCooldownLocked = cooldownRemainingMs > 0;
+  const isRiskLocked = isRiskEditLocked || isCooldownLocked;
+
+  useEffect(() => {
+    if (isRiskLocked) {
+      setConfirmRiskSave(false);
+    }
+  }, [isRiskLocked]);
 
   // Scalp settings draft
   const [scalpRPT, setScalpRPT] = useState(String(data.settings.scalpRiskPercent));
@@ -170,6 +180,7 @@ export function SettingsView({
   };
 
   const handleConfirmSaveRiskLimit = () => {
+    if (isRiskLocked) return;
     updateSettings({
       defaultRiskPercent: Math.max(0.1, Number(riskDraft.defaultRiskPercent) || 1),
       dailyLossLimitPct: Math.max(0, Number(riskDraft.dailyLossLimitPct) || 0),
@@ -736,7 +747,9 @@ export function SettingsView({
                     <div className="text-left">
                       <div className="text-sm font-medium text-[#F4F4F5]">{t(lang, 'riskLimit')}</div>
                       <div className="text-xs text-zinc-500">
-                        {isRiskEditLocked
+                        {isCooldownLocked
+                          ? `Cooldown Locked · ${formatCountdown(cooldownRemainingMs)}`
+                          : isRiskEditLocked
                           ? `Locked · ${formatCountdown(lockRemainingMs)}`
                           : `Daily ±${data.settings.dailyLossLimitPct}% · Max ${data.settings.maxTradesPerDay}/day`}
                       </div>
@@ -1026,7 +1039,7 @@ export function SettingsView({
                 <input
                   type="number"
                   step="0.1"
-                  disabled={isRiskEditLocked}
+                  disabled={isRiskLocked}
                   value={riskDraft.defaultRiskPercent}
                   onChange={(e) => setRiskDraft((d) => ({ ...d, defaultRiskPercent: e.target.value }))}
                   className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
@@ -1040,7 +1053,7 @@ export function SettingsView({
                 <input
                   type="number"
                   step="1"
-                  disabled={isRiskEditLocked}
+                  disabled={isRiskLocked}
                   value={riskDraft.maxActiveFutures}
                   onChange={(e) => setRiskDraft((d) => ({ ...d, maxActiveFutures: e.target.value }))}
                   className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
@@ -1054,7 +1067,7 @@ export function SettingsView({
                 <input
                   type="number"
                   step="0.5"
-                  disabled={isRiskEditLocked}
+                  disabled={isRiskLocked}
                   value={riskDraft.dailyLossLimitPct}
                   onChange={(e) => setRiskDraft((d) => ({ ...d, dailyLossLimitPct: e.target.value }))}
                   className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
@@ -1068,7 +1081,7 @@ export function SettingsView({
                 <input
                   type="number"
                   step="0.5"
-                  disabled={isRiskEditLocked}
+                  disabled={isRiskLocked}
                   value={riskDraft.dailyProfitLimitPct}
                   onChange={(e) => setRiskDraft((d) => ({ ...d, dailyProfitLimitPct: e.target.value }))}
                   className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
@@ -1082,7 +1095,7 @@ export function SettingsView({
                 <input
                   type="number"
                   step="0.5"
-                  disabled={isRiskEditLocked}
+                  disabled={isRiskLocked}
                   value={riskDraft.weeklyLossLimitPct}
                   onChange={(e) => setRiskDraft((d) => ({ ...d, weeklyLossLimitPct: e.target.value }))}
                   className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
@@ -1096,7 +1109,7 @@ export function SettingsView({
                 <input
                   type="number"
                   step="0.5"
-                  disabled={isRiskEditLocked}
+                  disabled={isRiskLocked}
                   value={riskDraft.weeklyProfitLimitPct}
                   onChange={(e) => setRiskDraft((d) => ({ ...d, weeklyProfitLimitPct: e.target.value }))}
                   className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
@@ -1110,7 +1123,7 @@ export function SettingsView({
                 <input
                   type="number"
                   step="1"
-                  disabled={isRiskEditLocked}
+                  disabled={isRiskLocked}
                   value={riskDraft.maxTradesPerDay}
                   onChange={(e) => setRiskDraft((d) => ({ ...d, maxTradesPerDay: e.target.value }))}
                   className="w-full max-w-[160px] h-13 px-4 py-3 rounded-2xl bg-[#16161B] border border-white/[0.12] font-num text-lg font-semibold text-[#F4F4F5] focus:outline-none focus:border-white/40 transition-colors disabled:opacity-50"
@@ -1124,7 +1137,7 @@ export function SettingsView({
                 <input
                   type="number"
                   step="1"
-                  disabled={isRiskEditLocked}
+                  disabled={isRiskLocked}
                   value={riskDraft.consecutiveLossesForCooldown}
                   onChange={(e) =>
                     setRiskDraft((d) => ({ ...d, consecutiveLossesForCooldown: e.target.value }))
@@ -1140,7 +1153,7 @@ export function SettingsView({
                 <input
                   type="number"
                   step="0.5"
-                  disabled={isRiskEditLocked}
+                  disabled={isRiskLocked}
                   value={riskDraft.cooldownHoursAfterLosses}
                   onChange={(e) =>
                     setRiskDraft((d) => ({ ...d, cooldownHoursAfterLosses: e.target.value }))
@@ -1154,11 +1167,13 @@ export function SettingsView({
             <div className="flex justify-end mt-12 pt-6 border-t border-white/[0.08]">
               <button
                 type="button"
-                disabled={isRiskEditLocked}
+                disabled={isRiskLocked}
                 onClick={() => setConfirmRiskSave(true)}
-                className="px-8 py-3.5 min-w-[210px] rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors disabled:opacity-40 cursor-pointer"
+                className="px-8 py-3.5 min-w-[210px] rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
-                {isRiskEditLocked
+                {isCooldownLocked
+                  ? `Cooldown Lock · ${formatCountdown(cooldownRemainingMs)}`
+                  : isRiskEditLocked
                   ? `Locked for ${formatCountdown(lockRemainingMs)}`
                   : 'Save Risk Limits'}
               </button>

@@ -12,6 +12,7 @@ interface ObsidianSelectProps {
   options: ObsidianSelectOption[];
   ariaLabel?: string;
   className?: string;
+  triggerClassName?: string;
   fullWidth?: boolean;
   align?: 'left' | 'right';
 }
@@ -22,6 +23,7 @@ export function ObsidianSelect({
   options,
   ariaLabel,
   className = '',
+  triggerClassName = '',
   fullWidth = false,
   align = 'left',
 }: ObsidianSelectProps) {
@@ -69,7 +71,7 @@ export function ObsidianSelect({
         aria-expanded={open}
         className={`${
           fullWidth ? 'w-full' : ''
-        } inline-flex items-center justify-between gap-2 bg-[#1A1A20] border border-white/[0.12] rounded-xl px-3 py-2 text-xs text-zinc-200 hover:border-white/[0.18] focus:outline-none focus:border-white/25 transition-colors cursor-pointer`}
+        } inline-flex items-center justify-between gap-2 bg-[#1A1A20] border border-white/[0.12] rounded-xl px-3 py-2 text-xs text-zinc-200 hover:border-white/[0.18] focus:outline-none focus:border-white/25 transition-colors cursor-pointer ${triggerClassName}`}
       >
         <span className="truncate">{selectedOption?.label ?? ''}</span>
         <ChevronDown

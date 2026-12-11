@@ -24,6 +24,7 @@ import { formatRuleCheckLabel } from '../utils/i18n';
 import { uid } from '../utils/storage';
 import { obsidianSpring } from './MotionPrimitives';
 import { ObsidianDatePicker } from './ObsidianDatePicker';
+import { ObsidianSelect } from './ObsidianSelect';
 import { PairLabel } from './PairLabel';
 import { TradeNumberBadge } from './TradeNumberBadge';
 
@@ -152,7 +153,6 @@ export function TradeFormModal({
     editingTrade?.afterScreenshotPath ?? ''
   );
   const [errorMsg, setErrorMsg] = useState('');
-  const [activeChartSlot, setActiveChartSlot] = useState<'BEFORE' | 'AFTER' | null>(null);
   const [dragOverSlot, setDragOverSlot] = useState<'BEFORE' | 'AFTER' | null>(null);
   const [pasteToast, setPasteToast] = useState<string | null>(null);
   const pasteToastTimerRef = useRef<number | null>(null);
@@ -331,20 +331,13 @@ export function TradeFormModal({
       if (!imageFile) return;
 
       e.preventDefault();
-      const targetSlot: 'BEFORE' | 'AFTER' =
-        step === 3
-          ? 'AFTER'
-          : activeChartSlot ?? (screenshotPath ? 'AFTER' : 'BEFORE');
-
+      const targetSlot: 'BEFORE' | 'AFTER' = step === 3 ? 'AFTER' : 'BEFORE';
       void applyChartFile(imageFile, targetSlot, 'Pasted');
-      if (step === 2 && targetSlot === 'BEFORE') {
-        setActiveChartSlot(null);
-      }
     };
 
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
-  }, [isOpen, step, activeChartSlot, screenshotPath, applyChartFile]);
+  }, [isOpen, step, applyChartFile]);
 
   if (!isOpen) return null;
 
@@ -400,7 +393,6 @@ export function TradeFormModal({
     e.preventDefault();
     e.stopPropagation();
     setDragOverSlot(null);
-    setActiveChartSlot(slot);
     const file = e.dataTransfer?.files?.[0];
     if (file && file.type.startsWith('image/')) {
       void applyChartFile(file, slot, 'Dropped');
@@ -507,25 +499,27 @@ export function TradeFormModal({
         </div>
 
         {/* 3-Step Switcher */}
-        <div className="grid grid-cols-3 gap-1.5 px-4 pt-3.5">
-          {[
-            { num: 1 as const, label: 'Setup & Risk' },
-            { num: 2 as const, label: 'Plan & Chart' },
-            { num: 3 as const, label: 'Outcome' },
-          ].map((item) => (
-            <button
-              key={item.num}
-              type="button"
-              onClick={() => navigateStep(item.num)}
-              className={`py-2 px-1.5 rounded-xl text-[11px] font-medium border transition-colors whitespace-nowrap truncate cursor-pointer ${
-                step === item.num
-                  ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
-                  : 'bg-[#111115] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+        <div className="px-4 pt-3.5 flex justify-start">
+          <div className="w-fit inline-flex items-center gap-1.5">
+            {[
+              { num: 1 as const, label: 'Setup & Risk' },
+              { num: 2 as const, label: 'Plan & Chart' },
+              { num: 3 as const, label: 'Outcome' },
+            ].map((item) => (
+              <button
+                key={item.num}
+                type="button"
+                onClick={() => navigateStep(item.num)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors whitespace-nowrap cursor-pointer ${
+                  step === item.num
+                    ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
+                    : 'bg-[#111115] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Scrollable Body */}
@@ -552,61 +546,63 @@ export function TradeFormModal({
             >
           {step === 1 && (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Account</label>
-                  <select
+              <div className="flex flex-wrap items-end gap-3.5">
+                <div className="w-[170px]">
+                  <label className="block text-xs leading-4 text-zinc-400 mb-1.5">Account</label>
+                  <ObsidianSelect
+                    fullWidth
+                    align="left"
                     value={accountId}
-                    onChange={(e) => setAccountId(e.target.value)}
-                    className={`${STEALTH_INPUT} w-full px-3.5 py-2.5 text-sm [color-scheme:dark]`}
-                  >
-                    {data.accounts.map((acc) => (
-                      <option key={acc.id} value={acc.id} className="bg-[#0B0B0E]">
-                        {acc.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setAccountId}
+                    ariaLabel="Account"
+                    options={data.accounts.map((acc) => ({
+                      value: acc.id,
+                      label: acc.name,
+                    }))}
+                    triggerClassName="!h-9 !rounded-full !bg-[#141418] !border-white/[0.08] hover:!border-white/[0.14] focus:!border-white/25 !px-3.5 !py-1.5 !text-sm !text-[#F4F4F5]"
+                  />
                 </div>
 
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">Strategy</label>
-                  <select
+                <div className="w-[170px]">
+                  <label className="block text-xs leading-4 text-zinc-400 mb-1.5">Strategy</label>
+                  <ObsidianSelect
+                    fullWidth
+                    align="right"
                     value={strategy}
-                    onChange={(e) => setStrategy(e.target.value)}
-                    className={`${STEALTH_INPUT} w-full px-3.5 py-2.5 text-sm [color-scheme:dark]`}
-                  >
-                    <option value="" className="bg-[#0B0B0E]">
-                      Select Strategy
-                    </option>
-                    {data.strategies.map((s) => (
-                      <option key={s.id} value={s.name} className="bg-[#0B0B0E]">
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setStrategy}
+                    ariaLabel="Strategy"
+                    options={[
+                      { value: '', label: 'Select Strategy' },
+                      ...data.strategies.map((s) => ({
+                        value: s.name,
+                        label: s.name,
+                      })),
+                    ]}
+                    triggerClassName="!h-9 !rounded-full !bg-[#141418] !border-white/[0.08] hover:!border-white/[0.14] focus:!border-white/25 !px-3.5 !py-1.5 !text-sm !text-[#F4F4F5]"
+                  />
                 </div>
               </div>
 
               {/* Pair + Side (Direction hidden for Spot trades) */}
               <div className="flex items-end gap-3">
-                <div className="flex-1 min-w-0">
-                  <label className="block text-xs text-zinc-400 mb-1.5">Asset Pair</label>
+                <div className={marketType === 'SPOT' ? 'w-[170px]' : 'flex-1 min-w-0'}>
+                  <label className="block text-xs leading-4 text-zinc-400 mb-1.5">Asset Pair</label>
                   <input
                     type="text"
                     value={pair}
                     onChange={(e) => setPair(e.target.value.toUpperCase())}
                     placeholder={marketType === 'FUTURE' ? 'BTCUSDT.P' : 'BTCUSDT'}
-                    className={`${STEALTH_INPUT} font-num w-full px-3.5 py-2.5 text-sm uppercase`}
+                    className={`${STEALTH_INPUT} !rounded-full h-9 font-num w-full px-4 py-1.5 text-sm uppercase`}
                   />
                 </div>
                 {marketType === 'FUTURE' && (
-                  <div>
-                    <label className="block text-xs text-zinc-400 mb-1.5">Direction</label>
-                    <div className="inline-flex rounded-xl bg-[#111115] border border-white/[0.08] p-1 h-[42px] items-center">
+                  <div className="shrink-0">
+                    <label className="block text-xs leading-4 text-zinc-400 mb-1.5">Direction</label>
+                    <div className="inline-flex rounded-full bg-[#111115] border border-white/[0.08] p-1 h-9 items-center">
                       <button
                         type="button"
                         onClick={() => setSide('LONG')}
-                        className={`px-3.5 h-full rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        className={`px-3.5 h-full rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                           side === 'LONG' ? 'bg-emerald-500/20 text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
@@ -615,7 +611,7 @@ export function TradeFormModal({
                       <button
                         type="button"
                         onClick={() => setSide('SHORT')}
-                        className={`px-3.5 h-full rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        className={`px-3.5 h-full rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                           side === 'SHORT' ? 'bg-rose-500/20 text-rose-400' : 'text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
@@ -627,13 +623,13 @@ export function TradeFormModal({
               </div>
 
               {/* 3 Dynamic Recommended Pair Chips */}
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="flex flex-wrap justify-start gap-2">
                 {recommendedPairs.map((p) => (
                   <button
                     key={p}
                     type="button"
                     onClick={() => setPair(p)}
-                    className={`px-2.5 py-1.5 rounded-lg font-num text-[11px] font-medium text-center truncate border transition-colors cursor-pointer ${
+                    className={`w-fit px-3 py-1.5 rounded-lg font-num text-xs font-medium border transition-colors cursor-pointer ${
                       pair.trim().toUpperCase() === p
                         ? 'bg-[#F4F4F5] text-[#09090B] border-transparent'
                         : 'bg-[#111115] border-white/[0.08] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.14]'
@@ -748,7 +744,7 @@ export function TradeFormModal({
             <div className="space-y-4">
               <div>
                 <label className="block text-xs text-zinc-400 mb-1.5">Rule Check</label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="flex flex-wrap justify-start gap-2">
                   {(['FULL', 'PARTIAL', 'NOT_CHECKED'] as RuleCheckStatus[]).map((rc) => {
                     const active = ruleCheck === rc;
                     const colorClass =
@@ -768,7 +764,7 @@ export function TradeFormModal({
                         key={rc}
                         type="button"
                         onClick={() => setRuleCheck(rc)}
-                        className={`py-2.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${colorClass}`}
+                        className={`w-fit px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${colorClass}`}
                       >
                         {formatRuleCheckLabel(rc)}
                       </button>
@@ -837,123 +833,93 @@ export function TradeFormModal({
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {(['BEFORE', 'AFTER'] as const).map((slot) => {
-                  const isBefore = slot === 'BEFORE';
-                  const imgSrc = isBefore ? screenshotPath : afterScreenshotPath;
-                  const isDragOver = dragOverSlot === slot;
-                  const isTargeted =
-                    activeChartSlot === slot ||
-                    (activeChartSlot === null &&
-                      ((isBefore && !screenshotPath) || (!isBefore && Boolean(screenshotPath) && !afterScreenshotPath)));
+              <div
+                onDragEnter={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragOverSlot('BEFORE');
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragOverSlot('BEFORE');
+                }}
+                onDragLeave={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                    setDragOverSlot((cur) => (cur === 'BEFORE' ? null : cur));
+                  }
+                }}
+                onDrop={(e) => handleDropChart(e, 'BEFORE')}
+                className="space-y-1.5"
+              >
+                <label className="block text-xs text-zinc-400">Before Chart Screenshot</label>
 
-                  return (
-                    <div
-                      key={slot}
-                      tabIndex={0}
-                      onClick={() => setActiveChartSlot(slot)}
-                      onFocus={() => setActiveChartSlot(slot)}
-                      onDragEnter={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setDragOverSlot(slot);
-                      }}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setDragOverSlot(slot);
-                      }}
-                      onDragLeave={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-                          setDragOverSlot((cur) => (cur === slot ? null : cur));
-                        }
-                      }}
-                      onDrop={(e) => handleDropChart(e, slot)}
-                      className="space-y-1.5 outline-none"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="block text-xs text-zinc-400">
-                          {isBefore ? 'Before Chart Screenshot' : 'After Chart Screenshot'}
-                        </label>
-                        {isTargeted && (
-                          <span className="font-num text-[10px] text-zinc-500">Ctrl+V ready</span>
-                        )}
-                      </div>
-
-                      {imgSrc ? (
-                        <div
-                          className={`relative rounded-2xl overflow-hidden border transition-colors bg-[#09090B] ${
-                            isDragOver
-                              ? 'border-white/40 ring-1 ring-white/25'
-                              : activeChartSlot === slot
-                              ? 'border-white/25'
-                              : 'border-white/[0.08]'
-                          }`}
-                        >
-                          <img
-                            src={imgSrc}
-                            alt={isBefore ? 'Before entry chart' : 'After outcome chart'}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-32 object-cover"
-                          />
-                          <div className="absolute top-2 right-2 flex items-center gap-1.5">
-                            <label
-                              onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/75 text-[10px] font-medium text-zinc-200 hover:bg-black hover:text-white cursor-pointer"
-                            >
-                              <ImagePlus className="h-3 w-3" />
-                              Replace
-                              <input
-                                type="file"
-                                accept="image/*"
-                                onChange={(e) => handleFileChange(e, slot)}
-                                className="hidden"
-                              />
-                            </label>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (isBefore) setScreenshotPath('');
-                                else setAfterScreenshotPath('');
-                              }}
-                              aria-label={isBefore ? 'Remove Before chart' : 'Remove After chart'}
-                              className="p-1.5 rounded-full bg-black/75 text-white hover:bg-black cursor-pointer"
-                            >
-                              <X className="h-3 w-3" />
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <label
-                          className={`flex flex-col items-center justify-center gap-1 min-h-[82px] px-3 py-3 rounded-[14px] border border-dashed text-center transition-colors cursor-pointer ${
-                            isDragOver
-                              ? 'bg-[#191922] border-white/40 text-white'
-                              : activeChartSlot === slot
-                              ? 'bg-[#14141A] border-white/25 text-zinc-200'
-                              : 'bg-[#111115] border-white/[0.10] text-zinc-300 hover:bg-[#17171D] hover:border-white/[0.18]'
-                          }`}
-                        >
-                          <div className="inline-flex items-center gap-1.5 text-xs font-medium">
-                            <ImagePlus className="h-3.5 w-3.5 text-zinc-400" />
-                            <span>{isBefore ? 'Upload Before Chart' : 'Upload After Chart'}</span>
-                          </div>
-                          <span className="text-[10px] text-zinc-500">
-                            Click, drag, or press Ctrl+V to paste
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            onChange={(e) => handleFileChange(e, slot)}
-                            className="hidden"
-                          />
-                        </label>
-                      )}
+                {screenshotPath ? (
+                  <div
+                    className={`relative rounded-2xl overflow-hidden border transition-colors bg-[#09090B] ${
+                      dragOverSlot === 'BEFORE'
+                        ? 'border-white/40 ring-1 ring-white/25'
+                        : 'border-white/[0.08]'
+                    }`}
+                  >
+                    <img
+                      src={screenshotPath}
+                      alt="Before entry chart"
+                      referrerPolicy="no-referrer"
+                      className="w-full max-h-44 object-cover"
+                    />
+                    <div className="absolute top-2 right-2 flex items-center gap-1.5">
+                      <label
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-black/75 text-[10px] font-medium text-zinc-200 hover:bg-black hover:text-white cursor-pointer"
+                      >
+                        <ImagePlus className="h-3 w-3" />
+                        Replace
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={(e) => handleFileChange(e, 'BEFORE')}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setScreenshotPath('');
+                        }}
+                        aria-label="Remove Before chart"
+                        className="p-1.5 rounded-full bg-black/75 text-white hover:bg-black cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
                     </div>
-                  );
-                })}
+                  </div>
+                ) : (
+                  <label
+                    className={`flex flex-col items-center justify-center gap-1 min-h-[82px] px-3 py-3 rounded-[14px] border border-dashed text-center transition-colors cursor-pointer ${
+                      dragOverSlot === 'BEFORE'
+                        ? 'bg-[#191922] border-white/40 text-white'
+                        : 'bg-[#111115] border-white/[0.10] text-zinc-300 hover:bg-[#17171D] hover:border-white/[0.18]'
+                    }`}
+                  >
+                    <div className="inline-flex items-center gap-1.5 text-xs font-medium">
+                      <ImagePlus className="h-3.5 w-3.5 text-zinc-400" />
+                      <span>Upload Before Chart</span>
+                    </div>
+                    <span className="text-[10px] text-zinc-500">
+                      Click, drag, or press Ctrl+V to paste
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleFileChange(e, 'BEFORE')}
+                      className="hidden"
+                    />
+                  </label>
+                )}
               </div>
             </div>
           )}
@@ -962,7 +928,7 @@ export function TradeFormModal({
             <div className="space-y-4">
               <div>
                 <label className="block text-xs text-zinc-400 mb-1.5">Trade Status</label>
-                <div className="grid grid-cols-5 gap-1.5">
+                <div className="flex flex-wrap justify-start gap-2">
                   {(['RUN', 'TP', 'SL', 'BEP', 'CLOSE'] as TradeStatus[]).map((st) => {
                     const active = status === st;
                     return (
@@ -970,7 +936,7 @@ export function TradeFormModal({
                         key={st}
                         type="button"
                         onClick={() => handleStatusChange(st)}
-                        className={`py-2.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                        className={`w-fit px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
                           active
                             ? st === 'TP'
                               ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/35'
@@ -1060,10 +1026,7 @@ export function TradeFormModal({
                 }}
                 onDrop={(e) => handleDropChart(e, 'AFTER')}
               >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <label className="block text-xs text-zinc-400">After Chart Screenshot</label>
-                  <span className="font-num text-[10px] text-zinc-500">Ctrl+V ready</span>
-                </div>
+                <label className="block text-xs text-zinc-400 mb-1.5">After Chart Screenshot</label>
                 <label
                   className={`flex flex-col items-center justify-center gap-1 min-h-[64px] px-3.5 py-2.5 rounded-[14px] border border-dashed text-center transition-colors cursor-pointer ${
                     dragOverSlot === 'AFTER'

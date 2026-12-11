@@ -187,215 +187,218 @@ export function ScalpTradeView({
           </div>
         </div>
 
-        {/* Asset Pair + Compact LONG | SHORT Toggle + Quick Pair Chips */}
-        <div className="rounded-2xl bg-[#111115] border border-white/[0.06] p-3 space-y-2.5">
-          <div className="flex items-end gap-2">
-            <div className="flex-1 min-w-0">
-              <label className="block text-[11px] text-zinc-400 mb-1">
-                {t(lang, 'assetPair')} *
-              </label>
-              <input
-                type="text"
-                value={pair}
-                onChange={(e) => setPair(e.target.value.toUpperCase())}
-                placeholder="BTCUSDT.P"
-                className="font-num w-full px-2.5 py-2 rounded-[14px] bg-[#09090B] border border-white/[0.08] text-sm font-semibold uppercase text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
-              />
-            </div>
-
-            <div className="shrink-0">
-              <label className="block text-[11px] text-zinc-400 mb-1">Side</label>
-              <div className="inline-flex rounded-[12px] bg-[#09090B] border border-white/[0.08] p-0.5 h-[38px] items-center">
-                <button
-                  type="button"
-                  onClick={() => setSide('LONG')}
-                  className={`px-2.5 h-full rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
-                    side === 'LONG' ? 'bg-emerald-500/20 text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  LONG
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSide('SHORT')}
-                  className={`px-2.5 h-full rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
-                    side === 'SHORT' ? 'bg-rose-500/20 text-rose-400' : 'text-zinc-400 hover:text-zinc-200'
-                  }`}
-                >
-                  SHORT
-                </button>
+        {/* Unified Scalp Trade Card */}
+        <div className="bg-[#121217] rounded-2xl border border-white/[0.06] divide-y divide-white/[0.06] overflow-hidden">
+          {/* Asset Pair + Compact LONG | SHORT Toggle + Quick Pair Chips */}
+          <div className="p-4 space-y-2.5">
+            <div className="flex items-end gap-2">
+              <div className="flex-1 min-w-0">
+                <label className="block text-[11px] text-zinc-400 mb-1">
+                  {t(lang, 'assetPair')}
+                </label>
+                <input
+                  type="text"
+                  value={pair}
+                  onChange={(e) => setPair(e.target.value.toUpperCase())}
+                  placeholder="BTCUSDT.P"
+                  className="font-num w-full px-2.5 py-2 rounded-[14px] bg-[#09090B] border border-white/[0.08] text-sm font-semibold uppercase text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
+                />
               </div>
-            </div>
-          </div>
 
-          {/* 3 Dynamic Recommended Pair Chips */}
-          <div className="grid grid-cols-3 gap-1.5">
-            {recommendedPairs.map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setPair(p)}
-                className={`px-2 py-1.5 rounded-full font-num text-[11px] font-medium text-center truncate transition-colors cursor-pointer ${
-                  pair.trim().toUpperCase() === p
-                    ? 'bg-[#F4F4F5] text-[#09090B]'
-                    : 'bg-[#09090B] border border-white/[0.06] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
-                }`}
-              >
-                <PairLabel pair={p} />
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Dynamic Pre-Scalp Check */}
-        <div className="rounded-2xl bg-[#111115] border border-white/[0.06] p-3 space-y-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <h2 className="text-xs font-semibold text-[#F4F4F5]">{t(lang, 'preScalpCheck')}</h2>
-              <span
-                className={`px-2 py-0.5 rounded-full font-num text-[10px] font-semibold ${
-                  allChecked
-                    ? 'bg-emerald-500/15 text-emerald-400'
-                    : 'bg-[#09090B] border border-white/[0.06] text-zinc-400'
-                }`}
-              >
-                {checkedIndices.length}/{checklistItems.length}
-              </span>
-            </div>
-            <span
-              className={`text-[11px] font-medium ${
-                allChecked
-                  ? 'text-emerald-400'
-                  : checkedIndices.length > 0
-                  ? 'text-amber-400'
-                  : 'text-zinc-500'
-              }`}
-            >
-              RULE: {allChecked ? 'Checked' : checkedIndices.length > 0 ? 'Some' : 'Not Checked'}
-            </span>
-          </div>
-
-          <div className="divide-y divide-white/[0.06]">
-            {checklistItems.map((item, idx) => {
-              const isChecked = checkedIndices.includes(idx);
-              return (
-                <button
-                  key={`${item}_${idx}`}
-                  type="button"
-                  onClick={() => toggleCheck(idx)}
-                  className="w-full flex items-center gap-2.5 py-1.5 text-left hover:bg-white/[0.02] cursor-pointer"
-                >
-                  <motion.div
-                    animate={isChecked ? { scale: [1, 1.18, 1] } : { scale: 1 }}
-                    transition={{ duration: 0.24, ease: obsidianEase }}
-                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
-                      isChecked
-                        ? 'bg-emerald-500 border-emerald-500 text-[#09090B]'
-                        : 'border-white/20'
+              <div className="shrink-0">
+                <label className="block text-[11px] text-zinc-400 mb-1">Side</label>
+                <div className="inline-flex rounded-[12px] bg-[#09090B] border border-white/[0.08] p-0.5 h-[38px] items-center">
+                  <button
+                    type="button"
+                    onClick={() => setSide('LONG')}
+                    className={`px-2.5 h-full rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
+                      side === 'LONG' ? 'bg-emerald-500/20 text-emerald-400' : 'text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
-                    {isChecked && <Check className="h-3 w-3 stroke-[3]" />}
-                  </motion.div>
-                  <span className="text-sm text-[#F4F4F5]">{item}</span>
+                    LONG
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSide('SHORT')}
+                    className={`px-2.5 h-full rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
+                      side === 'SHORT' ? 'bg-rose-500/20 text-rose-400' : 'text-zinc-400 hover:text-zinc-200'
+                    }`}
+                  >
+                    SHORT
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* 3 Dynamic Recommended Pair Chips */}
+            <div className="grid grid-cols-3 gap-1.5">
+              {recommendedPairs.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPair(p)}
+                  className={`px-2 py-1.5 rounded-full font-num text-[11px] font-medium text-center truncate transition-colors cursor-pointer ${
+                    pair.trim().toUpperCase() === p
+                      ? 'bg-[#F4F4F5] text-[#09090B]'
+                      : 'bg-[#09090B] border border-white/[0.06] text-zinc-400 hover:text-zinc-200 hover:border-white/[0.12]'
+                  }`}
+                >
+                  <PairLabel pair={p} />
                 </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Prices + Live Calculations */}
-        <div className="rounded-2xl bg-[#111115] border border-white/[0.06] p-3 space-y-2.5">
-          <div className="grid grid-cols-3 gap-2">
-            <div>
-              <label className="block text-[11px] text-zinc-400 mb-1 truncate">
-                {t(lang, 'entryPrice')} *
-              </label>
-              <input
-                type="number"
-                step="any"
-                value={entryPrice}
-                onChange={(e) => setEntryPrice(e.target.value)}
-                placeholder="0.00"
-                className="font-num w-full px-2.5 py-2 rounded-[14px] bg-[#09090B] border border-white/[0.08] text-xs text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] text-zinc-400 mb-1 truncate">
-                {t(lang, 'stopLoss')} *
-              </label>
-              <input
-                type="number"
-                step="any"
-                value={stopLossPrice}
-                onChange={(e) => setStopLossPrice(e.target.value)}
-                placeholder="0.00"
-                className="font-num w-full px-2.5 py-2 rounded-[14px] bg-[#09090B] border border-white/[0.08] text-xs text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] text-zinc-400 mb-1 truncate">
-                {t(lang, 'takeProfit')}
-              </label>
-              <input
-                type="number"
-                step="any"
-                value={takeProfitPrice}
-                onChange={(e) => setTakeProfitPrice(e.target.value)}
-                placeholder="0.00"
-                className="font-num w-full px-2.5 py-2 rounded-[14px] bg-[#09090B] border border-white/[0.08] text-xs text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
-              />
+              ))}
             </div>
           </div>
 
-          {/* Live Position Size, Est. R:R, Risk $ */}
-          <div className="grid grid-cols-3 gap-2 rounded-xl bg-[#09090B] border border-white/[0.06] p-2.5">
-            <div className="min-w-0">
-              <div className="text-[11px] text-zinc-500">{t(lang, 'positionSize')}</div>
-              <div className="font-num text-sm font-bold text-[#F4F4F5] mt-0.5 truncate">
-                {formatMoney(sizing.positionSizeUsd, data.settings.displayCurrency, privacyMode, {
-                  compact: true,
-                })}
+          {/* Dynamic Pre-Scalp Check */}
+          <div className="p-4 space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <h2 className="text-xs font-semibold text-[#F4F4F5]">{t(lang, 'preScalpCheck')}</h2>
+                <span
+                  className={`px-2 py-0.5 rounded-full font-num text-[10px] font-semibold ${
+                    allChecked
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-[#09090B] border border-white/[0.06] text-zinc-400'
+                  }`}
+                >
+                  {checkedIndices.length}/{checklistItems.length}
+                </span>
               </div>
-              <div className="font-num text-[10px] text-zinc-500 mt-0.5 truncate">
-                {sizing.positionUnits > 0 ? `${sizing.positionUnits.toFixed(4)} units` : '—'}
-              </div>
+              <span
+                className={`text-[11px] font-medium ${
+                  allChecked
+                    ? 'text-emerald-400'
+                    : checkedIndices.length > 0
+                    ? 'text-amber-400'
+                    : 'text-zinc-500'
+                }`}
+              >
+                RULE: {allChecked ? 'Checked' : checkedIndices.length > 0 ? 'Some' : 'Not Checked'}
+              </span>
             </div>
 
-            <div className="min-w-0">
-              <div className="text-[11px] text-zinc-500">{t(lang, 'estRR')}</div>
-              <div className="font-num text-sm font-bold text-emerald-400 mt-0.5 truncate">
-                {sizing.estRR ? `1 : ${sizing.estRR.toFixed(2)}` : '—'}
-              </div>
-              <div className="font-num text-[10px] text-zinc-500 mt-0.5 truncate">
-                Margin {formatMoney(sizing.marginRequired, data.settings.displayCurrency, privacyMode, { compact: true })}
-              </div>
-            </div>
-
-            <div className="min-w-0">
-              <div className="text-[11px] text-zinc-500">{t(lang, 'riskDollar')}</div>
-              <div className="font-num text-sm font-bold text-amber-400 mt-0.5 truncate">
-                {formatMoney(sizing.riskDollar, data.settings.displayCurrency, privacyMode)}
-              </div>
-              <div className="font-num text-[10px] text-zinc-500 mt-0.5 truncate">
-                {mainAccount?.name ?? 'Main Account'}
-              </div>
+            <div className="divide-y divide-white/[0.06]">
+              {checklistItems.map((item, idx) => {
+                const isChecked = checkedIndices.includes(idx);
+                return (
+                  <button
+                    key={`${item}_${idx}`}
+                    type="button"
+                    onClick={() => toggleCheck(idx)}
+                    className="w-full flex items-center gap-2.5 py-1.5 text-left hover:bg-white/[0.02] cursor-pointer"
+                  >
+                    <motion.div
+                      animate={isChecked ? { scale: [1, 1.18, 1] } : { scale: 1 }}
+                      transition={{ duration: 0.24, ease: obsidianEase }}
+                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                        isChecked
+                          ? 'bg-emerald-500 border-emerald-500 text-[#09090B]'
+                          : 'border-white/20'
+                      }`}
+                    >
+                      {isChecked && <Check className="h-3 w-3 stroke-[3]" />}
+                    </motion.div>
+                    <span className="text-sm text-[#F4F4F5]">{item}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          {errorMsg && (
-            <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-3 py-2 text-xs text-rose-400">
-              {errorMsg}
+          {/* Prices + Live Calculations */}
+          <div className="p-4 space-y-2.5">
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[11px] text-zinc-400 mb-1 truncate">
+                  {t(lang, 'entryPrice')}
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  value={entryPrice}
+                  onChange={(e) => setEntryPrice(e.target.value)}
+                  placeholder="0.00"
+                  className="font-num w-full px-2.5 py-2 rounded-[14px] bg-[#09090B] border border-white/[0.08] text-xs text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-zinc-400 mb-1 truncate">
+                  {t(lang, 'stopLoss')}
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  value={stopLossPrice}
+                  onChange={(e) => setStopLossPrice(e.target.value)}
+                  placeholder="0.00"
+                  className="font-num w-full px-2.5 py-2 rounded-[14px] bg-[#09090B] border border-white/[0.08] text-xs text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-zinc-400 mb-1 truncate">
+                  {t(lang, 'takeProfit')}
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  value={takeProfitPrice}
+                  onChange={(e) => setTakeProfitPrice(e.target.value)}
+                  placeholder="0.00"
+                  className="font-num w-full px-2.5 py-2 rounded-[14px] bg-[#09090B] border border-white/[0.08] text-xs text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
+                />
+              </div>
             </div>
-          )}
 
-          <button
-            type="button"
-            onClick={handleSubmit}
-            className="tap-press w-full h-10 rounded-xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white cursor-pointer flex items-center justify-center gap-2"
-          >
-            <Zap className="h-4 w-4 fill-[#09090B]" />
-            {t(lang, 'logScalpTrade')}
-          </button>
+            {/* Live Position Size, Est. R:R, Risk $ */}
+            <div className="grid grid-cols-3 divide-x divide-white/[0.06] bg-[#0D0D11] rounded-xl border border-white/[0.06] py-2.5">
+              <div className="min-w-0 px-2.5">
+                <div className="text-[11px] text-zinc-500">{t(lang, 'positionSize')}</div>
+                <div className="font-num text-sm font-bold text-[#F4F4F5] mt-0.5 truncate">
+                  {formatMoney(sizing.positionSizeUsd, data.settings.displayCurrency, privacyMode, {
+                    compact: true,
+                  })}
+                </div>
+                <div className="font-num text-[10px] text-zinc-500 mt-0.5 truncate">
+                  {sizing.positionUnits > 0 ? `${sizing.positionUnits.toFixed(4)} units` : '—'}
+                </div>
+              </div>
+
+              <div className="min-w-0 px-2.5">
+                <div className="text-[11px] text-zinc-500">{t(lang, 'estRR')}</div>
+                <div className="font-num text-sm font-bold text-emerald-400 mt-0.5 truncate">
+                  {sizing.estRR ? `1 : ${sizing.estRR.toFixed(2)}` : '—'}
+                </div>
+                <div className="font-num text-[10px] text-zinc-500 mt-0.5 truncate">
+                  Margin {formatMoney(sizing.marginRequired, data.settings.displayCurrency, privacyMode, { compact: true })}
+                </div>
+              </div>
+
+              <div className="min-w-0 px-2.5">
+                <div className="text-[11px] text-zinc-500">{t(lang, 'riskDollar')}</div>
+                <div className="font-num text-sm font-bold text-amber-400 mt-0.5 truncate">
+                  {formatMoney(sizing.riskDollar, data.settings.displayCurrency, privacyMode)}
+                </div>
+                <div className="font-num text-[10px] text-zinc-500 mt-0.5 truncate">
+                  {mainAccount?.name ?? 'Main Account'}
+                </div>
+              </div>
+            </div>
+
+            {errorMsg && (
+              <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 px-3 py-2 text-xs text-rose-400">
+                {errorMsg}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSubmit}
+              className="tap-press w-full h-10 rounded-xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white cursor-pointer flex items-center justify-center gap-2"
+            >
+              <Zap className="h-4 w-4 fill-[#09090B]" />
+              {t(lang, 'logScalpTrade')}
+            </button>
+          </div>
         </div>
       </motion.div>
     </motion.div>

@@ -1147,9 +1147,9 @@ export function RulesTab({
 
         {/* Live Consecutive-Loss Cool-Down Timer */}
         {riskStatus.cooldownRemainingMs > 0 && (
-          <div className="bento-card p-3 border-amber-500/25 bg-amber-500/[0.05] flex items-center justify-between gap-3">
+          <div className="w-fit max-w-full inline-flex items-center gap-4 rounded-full bg-amber-500/[0.05] border border-white/[0.06] px-4 py-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-400">
                 <Clock className="h-4 w-4" />
               </div>
               <div className="min-w-0">
@@ -1161,7 +1161,7 @@ export function RulesTab({
                 </div>
               </div>
             </div>
-            <div className="font-num text-base font-bold text-amber-400 shrink-0">
+            <div className="text-amber-400 font-mono font-bold text-xs tabular-nums shrink-0">
               {formatCountdown(riskStatus.cooldownRemainingMs)}
             </div>
           </div>

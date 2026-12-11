@@ -45,6 +45,57 @@ const bentoMotion = (delay = 0) => ({
   transition: { duration: 0.3, delay, ease: BENTO_EASE },
 });
 
+function formatDayMonth(millis: number): string {
+  const d = new Date(millis);
+  const day = String(d.getDate()).padStart(2, '0');
+  const mon = d.toLocaleDateString('en-US', { month: 'short' });
+  return `${day} ${mon}`;
+}
+
+function buildSmoothCurvePath(pts: { x: number; y: number }[]): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  if (pts.length === 2) {
+    return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} L ${pts[1].x.toFixed(1)} ${pts[1].y.toFixed(1)}`;
+  }
+
+  const n = pts.length;
+  const dxs: number[] = [];
+  const slopes: number[] = [];
+  for (let i = 0; i < n - 1; i += 1) {
+    const dx = Math.max(1e-6, pts[i + 1].x - pts[i].x);
+    const dy = pts[i + 1].y - pts[i].y;
+    dxs.push(dx);
+    slopes.push(dy / dx);
+  }
+
+  const tangents = new Array<number>(n).fill(0);
+  tangents[0] = slopes[0];
+  tangents[n - 1] = slopes[n - 2];
+  for (let i = 1; i < n - 1; i += 1) {
+    if (slopes[i - 1] * slopes[i] <= 0) {
+      tangents[i] = 0;
+    } else {
+      const dx1 = dxs[i - 1];
+      const dx2 = dxs[i];
+      const common = dx1 + dx2;
+      tangents[i] =
+        (3 * common) / ((common + dx2) / slopes[i - 1] + (common + dx1) / slopes[i]);
+    }
+  }
+
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < n - 1; i += 1) {
+    const dx = dxs[i];
+    const cp1x = pts[i].x + dx / 3;
+    const cp1y = pts[i].y + (tangents[i] * dx) / 3;
+    const cp2x = pts[i + 1].x - dx / 3;
+    const cp2y = pts[i + 1].y - (tangents[i + 1] * dx) / 3;
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${pts[i + 1].x.toFixed(1)} ${pts[i + 1].y.toFixed(1)}`;
+  }
+  return d;
+}
+
 export function RecapTab({ data, privacyMode }: RecapTabProps) {
   const lang = data.settings.appLanguage;
   const currency = data.settings.displayCurrency;
@@ -155,7 +206,8 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
     const beps = closedTrades.filter((t) => t.pnlDollar === 0 || t.status === 'BEP');
     const winCount = wins.length;
     const lossCount = losses.length;
-    const winRate = closedTrades.length > 0 ? (winCount / closedTrades.length) * 100 : 0;
+    const decidedCount = winCount + lossCount;
+    const winRate = decidedCount > 0 ? (winCount / decidedCount) * 100 : 0;
 
     const grossProfit = wins.reduce((s, t) => s + t.pnlDollar, 0);
     const grossLoss = Math.abs(losses.reduce((s, t) => s + t.pnlDollar, 0));
@@ -197,10 +249,17 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
       })),
     ].sort((a, b) => a.time - b.time);
 
-    const curvePoints: { time: number; balance: number; label: string; tradeNumber?: number }[] = [
+    const curvePoints: {
+      time: number;
+      balance: number;
+      delta: number;
+      label: string;
+      tradeNumber?: number;
+    }[] = [
       {
         time: events[0] ? events[0].time - 86_400_000 : Date.now(),
         balance: startingBalance,
+        delta: 0,
         label: 'Start',
       },
     ];
@@ -208,16 +267,20 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
     let runningBal = startingBalance;
     let peak = startingBalance;
     let maxDdPct = 0;
+    let maxDdDollar = 0;
 
     for (const ev of events) {
       runningBal += ev.delta;
       curvePoints.push({
         time: ev.time,
         balance: runningBal,
+        delta: ev.delta,
         label: ev.label,
         tradeNumber: ev.tradeNumber,
       });
       if (runningBal > peak) peak = runningBal;
+      const ddDollar = Math.max(0, peak - runningBal);
+      if (ddDollar > maxDdDollar) maxDdDollar = ddDollar;
       if (peak > 0) {
         const dd = ((peak - runningBal) / peak) * 100;
         if (dd > maxDdPct) maxDdPct = dd;
@@ -225,15 +288,65 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
     }
 
     let bestStreak = 0;
-    let curStreak = 0;
+    let curWinStreak = 0;
+    let worstStreak = 0;
+    let curLossStreak = 0;
     for (const tr of closedTrades) {
       if (tr.pnlDollar > 0) {
-        curStreak += 1;
-        if (curStreak > bestStreak) bestStreak = curStreak;
+        curWinStreak += 1;
+        curLossStreak = 0;
+        if (curWinStreak > bestStreak) bestStreak = curWinStreak;
       } else if (tr.pnlDollar < 0) {
-        curStreak = 0;
+        curLossStreak += 1;
+        curWinStreak = 0;
+        if (curLossStreak > worstStreak) worstStreak = curLossStreak;
       }
     }
+
+    const heldTrades = closedTrades.filter(
+      (tr) => typeof tr.closeTimeMillis === 'number' && tr.closeTimeMillis >= tr.openTimeMillis
+    );
+    const avgHoldMs =
+      heldTrades.length > 0
+        ? heldTrades.reduce(
+            (s, tr) => s + ((tr.closeTimeMillis as number) - tr.openTimeMillis),
+            0
+          ) / heldTrades.length
+        : 0;
+    const avgHoldLabel = (() => {
+      if (heldTrades.length === 0) return '—';
+      const totalMin = Math.max(0, Math.round(avgHoldMs / 60000));
+      const d = Math.floor(totalMin / 1440);
+      const h = Math.floor((totalMin % 1440) / 60);
+      const m = totalMin % 60;
+      if (d > 0) return h > 0 ? `${d}d ${h}h` : `${d}d`;
+      if (h > 0) return m > 0 ? `${h}h ${m}m` : `${h}h`;
+      return `${m}m`;
+    })();
+
+    const stratPnlMap = new Map<string, { name: string; pnl: number; count: number }>();
+    const pairPnlMap = new Map<string, { pair: string; pnl: number; count: number }>();
+    for (const tr of closedTrades) {
+      const strat = tr.strategy?.trim();
+      if (strat) {
+        const sEntry = stratPnlMap.get(strat) ?? { name: strat, pnl: 0, count: 0 };
+        sEntry.pnl += tr.pnlDollar;
+        sEntry.count += 1;
+        stratPnlMap.set(strat, sEntry);
+      }
+      if (tr.pair) {
+        const pEntry = pairPnlMap.get(tr.pair) ?? { pair: tr.pair, pnl: 0, count: 0 };
+        pEntry.pnl += tr.pnlDollar;
+        pEntry.count += 1;
+        pairPnlMap.set(tr.pair, pEntry);
+      }
+    }
+    const topStrategy =
+      Array.from(stratPnlMap.values()).sort((a, b) => b.pnl - a.pnl || b.count - a.count)[0]
+        ?.name ?? '—';
+    const topPair =
+      Array.from(pairPnlMap.values()).sort((a, b) => b.pnl - a.pnl || b.count - a.count)[0]
+        ?.pair ?? '';
 
     return {
       startingBalance,
@@ -259,7 +372,12 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
       avgR,
       expectancy,
       maxDdPct,
+      maxDdDollar,
       bestStreak,
+      worstStreak,
+      avgHoldLabel,
+      topStrategy,
+      topPair,
       totalFees,
       curvePoints,
     };
@@ -627,7 +745,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
     return { tiers, avgGrade, gradedCount, maxAbsPnl };
   }, [closedTrades]);
 
-  // Cumulative Return % SVG Geometry (emerald above 0%, rose below 0%, dashed 0% baseline)
+  // Cumulative Return % SVG Geometry (emerald above 0%, rose below 0%, smooth cubic bezier)
   const returnPctSvg = useMemo(() => {
     const rawPts = overview.curvePoints;
     const baseBal = overview.startingBalance;
@@ -644,8 +762,8 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
     const h = 260;
     const padLeft = 54;
     const padRight = 16;
-    const padTop = 22;
-    const padBottom = 18;
+    const padTop = 20;
+    const padBottom = 26;
     const plotW = w - padLeft - padRight;
     const plotH = h - padTop - padBottom;
 
@@ -674,9 +792,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
       return { ...p, x, y };
     });
 
-    const lineD = coords
-      .map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
-      .join(' ');
+    const lineD = buildSmoothCurvePath(coords);
     const areaD =
       coords.length > 1
         ? `${lineD} L ${coords[coords.length - 1].x.toFixed(1)} ${zeroY.toFixed(1)} L ${coords[0].x.toFixed(1)} ${zeroY.toFixed(1)} Z`
@@ -689,14 +805,12 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
       return `${v > 0 ? '+' : ''}${formatted}%`;
     };
 
-    const rawTicks: number[] = [];
-    if (domainMax > 0 && domainMin < 0) {
-      rawTicks.push(domainMax, 0, domainMin);
-    } else if (domainMax > 0) {
-      rawTicks.push(domainMax, domainMax / 2, 0);
-    } else {
-      rawTicks.push(0, domainMin / 2, domainMin);
-    }
+    const rawTicks = [
+      domainMax,
+      domainMax - domainSpan / 3,
+      domainMax - (domainSpan * 2) / 3,
+      domainMin,
+    ];
 
     const ticks = rawTicks.map((value) => ({
       value,
@@ -704,6 +818,9 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
       label: fmtTick(value),
       y: yForPct(value),
     }));
+
+    const showExtraZeroLine =
+      domainMax > 0 && domainMin < 0 && ticks.every((tk) => Math.abs(tk.y - zeroY) > 10);
 
     const latestReturnPct =
       coords.length > 0 ? coords[coords.length - 1].cumulativeReturnPct : 0;
@@ -716,6 +833,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
       padTop,
       padBottom,
       zeroY,
+      showExtraZeroLine,
       coords,
       lineD,
       areaD,
@@ -752,15 +870,15 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
     return { points, maxDrawdownPercent, currentDrawdownPercent };
   }, [overview.curvePoints]);
 
-  // Drawdown Underwater SVG Geometry (0.0% at top baseline, negative % extending downward)
+  // Drawdown Underwater SVG Geometry (0.0% at top baseline, smooth cubic bezier)
   const drawdownSvg = useMemo(() => {
     const pts = drawdownData.points;
     const w = 640;
     const h = 260;
     const padLeft = 46;
     const padRight = 16;
-    const padTop = 22;
-    const padBottom = 18;
+    const padTop = 20;
+    const padBottom = 26;
     const domainMin = Math.min(-1, drawdownData.maxDrawdownPercent * 1.2);
     const domainSpan = Math.max(1, 0 - domainMin);
     const plotW = w - padLeft - padRight;
@@ -774,9 +892,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
       return { x, y, ...p };
     });
 
-    const lineD = coords
-      .map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`)
-      .join(' ');
+    const lineD = buildSmoothCurvePath(coords);
     const areaD =
       coords.length > 1
         ? `${lineD} L ${coords[coords.length - 1].x.toFixed(1)} ${padTop.toFixed(1)} L ${coords[0].x.toFixed(1)} ${padTop.toFixed(1)} Z`
@@ -787,7 +903,12 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
 
     const ticks = [
       { value: 0, label: '0.0%', y: yForDd(0) },
-      { value: domainMin / 2, label: `${(domainMin / 2).toFixed(1)}%`, y: yForDd(domainMin / 2) },
+      { value: domainMin / 3, label: `${(domainMin / 3).toFixed(1)}%`, y: yForDd(domainMin / 3) },
+      {
+        value: (domainMin * 2) / 3,
+        label: `${((domainMin * 2) / 3).toFixed(1)}%`,
+        y: yForDd((domainMin * 2) / 3),
+      },
       { value: domainMin, label: `${domainMin.toFixed(1)}%`, y: yForDd(domainMin) },
     ];
 
@@ -994,7 +1115,18 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
           >
             {/* Ending Balance */}
             <div className="col-span-2 lg:col-span-1 p-4 min-w-0 border-b border-white/[0.08] lg:border-b-0">
-              <div className="text-xs text-zinc-400">{t(lang, 'endingBalance')}</div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-zinc-400">{t(lang, 'endingBalance')}</span>
+                <span
+                  className={`font-num text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0 ${
+                    overview.netReturnPct >= 0
+                      ? 'bg-emerald-500/15 text-emerald-400'
+                      : 'bg-rose-500/15 text-rose-400'
+                  }`}
+                >
+                  {formatPercent(overview.netReturnPct)}
+                </span>
+              </div>
               <div className="font-num text-xl font-bold text-[#F4F4F5] tracking-tight mt-1 truncate">
                 <AnimatedNumber
                   value={overview.endingBalance}
@@ -1002,16 +1134,8 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                   format={(v) => formatMoney(v, currency, privacyMode)}
                 />
               </div>
-              <div className="flex items-center gap-1.5 font-num text-[11px] font-semibold mt-0.5">
-                <span
-                  className={
-                    overview.netReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                  }
-                >
-                  {formatPercent(overview.netReturnPct)}
-                </span>
-                <span className="text-zinc-600">·</span>
-                <span className="text-zinc-300">{formatR(overview.totalR)}</span>
+              <div className="font-num text-[11px] text-zinc-400 mt-0.5">
+                {formatR(overview.totalR)}
               </div>
             </div>
 
@@ -1025,7 +1149,9 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                   format={(v) => formatMoney(v, currency, privacyMode)}
                 />
               </div>
-              <div className="font-num text-[11px] text-zinc-500 mt-0.5">Base capital</div>
+              <div className="font-num text-[11px] text-zinc-500 mt-0.5">
+                {filteredTrades.length} total trades
+              </div>
             </div>
 
             {/* Total Gain/Loss */}
@@ -1061,14 +1187,22 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                 />
               </div>
               <div className="font-num text-[11px] text-zinc-500 mt-0.5">
-                {overview.winCount}W / {overview.lossCount}L
+                {overview.winCount}W · {overview.lossCount}L · {overview.bepCount}BE
               </div>
             </div>
 
             {/* Profit Factor */}
             <div className="p-4 min-w-0">
               <div className="text-xs text-zinc-400">{t(lang, 'profitFactor')}</div>
-              <div className="font-num text-xl font-bold text-[#F4F4F5] mt-1">
+              <div
+                className={`font-num text-xl font-bold mt-1 ${
+                  overview.profitFactor >= 1.5
+                    ? 'text-emerald-400'
+                    : overview.profitFactor >= 1.0
+                    ? 'text-amber-400'
+                    : 'text-rose-400'
+                }`}
+              >
                 {overview.profitFactor === Infinity ? (
                   '∞'
                 ) : (
@@ -1079,7 +1213,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                 )}
               </div>
               <div className="font-num text-[11px] text-zinc-500 mt-0.5">
-                {closedTrades.length} closed trades
+                Exp {formatR(overview.avgR)}
               </div>
             </div>
           </KpiSheenBar>
@@ -1093,11 +1227,22 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             >
               <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
                 <div className="flex items-center gap-2.5">
-                  <h3 className="text-sm font-semibold text-[#F4F4F5]">
-                    {t(lang, 'accountBalanceCurve')}
-                  </h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold text-[#F4F4F5]">
+                      {lang === 'ID' ? 'Saldo Akun' : 'Account Balance'}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setAiCoachOpen(true)}
+                      title="AI Coach Analysis (up to 25 closed trades)"
+                      aria-label="Open AI Coach Analysis"
+                      className="h-7 w-7 rounded-full bg-[#22222A] border border-white/[0.12] text-[#F4F4F5] hover:bg-[#F4F4F5] hover:text-[#09090B] flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                   <div
-                    className="inline-flex items-center rounded-lg bg-[#22222A] p-0.5 border border-white/[0.08]"
+                    className="inline-flex items-center rounded-full bg-[#22222A] p-0.5 border border-white/[0.08]"
                     role="tablist"
                     aria-label="Chart mode"
                   >
@@ -1106,7 +1251,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                       role="tab"
                       aria-selected={curveMode === 'RETURN_PCT'}
                       onClick={() => setCurveMode('RETURN_PCT')}
-                      className={`relative px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`relative px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                         curveMode === 'RETURN_PCT'
                           ? 'text-[#09090B]'
                           : 'text-zinc-400 hover:text-zinc-200'
@@ -1117,7 +1262,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                           layoutId="recap-curve-pill"
                           layoutDependency={curveMode}
                           transition={obsidianSpring}
-                          className="absolute inset-0 rounded-md bg-[#F4F4F5]"
+                          className="absolute inset-0 rounded-full bg-[#F4F4F5]"
                         />
                       )}
                       <span className="relative z-10">Return</span>
@@ -1127,7 +1272,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                       role="tab"
                       aria-selected={curveMode === 'DRAWDOWN'}
                       onClick={() => setCurveMode('DRAWDOWN')}
-                      className={`relative px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`relative px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                         curveMode === 'DRAWDOWN'
                           ? 'text-[#09090B]'
                           : 'text-zinc-400 hover:text-zinc-200'
@@ -1138,7 +1283,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                           layoutId="recap-curve-pill"
                           layoutDependency={curveMode}
                           transition={obsidianSpring}
-                          className="absolute inset-0 rounded-md bg-[#F4F4F5]"
+                          className="absolute inset-0 rounded-full bg-[#F4F4F5]"
                         />
                       )}
                       <span className="relative z-10">Drawdown</span>
@@ -1146,57 +1291,48 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                   </div>
                 </div>
 
-                {curveMode === 'RETURN_PCT' ? (
-                  <div className="flex items-center gap-2 font-num text-xs truncate">
-                    {hoverPointIdx !== null && returnPctSvg.coords[hoverPointIdx] && (
-                      <>
-                        <span
-                          className={`font-semibold ${
-                            returnPctSvg.coords[hoverPointIdx].cumulativeReturnPct >= 0
-                              ? 'text-emerald-400'
-                              : 'text-rose-400'
-                          }`}
-                        >
-                          {returnPctSvg.coords[hoverPointIdx].cumulativeReturnPct > 0 ? '+' : ''}
-                          {returnPctSvg.coords[hoverPointIdx].cumulativeReturnPct.toFixed(2)}%
-                        </span>
-                        <span className="text-zinc-600">·</span>
-                      </>
-                    )}
-                    <span
-                      className={`font-semibold shrink-0 ${
-                        returnPctSvg.latestReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
-                    >
-                      Total: {returnPctSvg.latestReturnPct > 0 ? '+' : ''}
-                      {returnPctSvg.latestReturnPct.toFixed(2)}%
-                    </span>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 font-num text-xs text-[#F43F5E] truncate">
-                    {hoverPointIdx !== null && drawdownSvg.coords[hoverPointIdx] && (
-                      <>
-                        <span className="font-semibold">
-                          {drawdownSvg.coords[hoverPointIdx].drawdownPercent.toFixed(2)}% (
-                          {formatMoney(
-                            drawdownSvg.coords[hoverPointIdx].drawdownDollar,
-                            currency,
-                            privacyMode,
-                            { signed: true }
-                          )}
-                          )
-                        </span>
-                        <span className="text-zinc-600">·</span>
-                      </>
-                    )}
-                    <span className="font-semibold shrink-0">
-                      Max DD: -{Math.abs(drawdownData.maxDrawdownPercent).toFixed(2)}%
-                    </span>
-                  </div>
-                )}
+                {(() => {
+                  const isReturn = curveMode === 'RETURN_PCT';
+                  const coords = isReturn ? returnPctSvg.coords : drawdownSvg.coords;
+                  const activeIdx =
+                    hoverPointIdx !== null && coords[hoverPointIdx]
+                      ? hoverPointIdx
+                      : coords.length - 1;
+                  const pt = coords[activeIdx];
+                  if (!pt) return null;
+
+                  const deltaVal = isReturn
+                    ? (pt as (typeof returnPctSvg.coords)[number]).delta
+                    : (pt as (typeof drawdownSvg.coords)[number]).drawdownDollar;
+                  const dateStr = formatDayMonth(pt.time);
+                  const deltaStr =
+                    deltaVal === 0 && !privacyMode
+                      ? `+${formatMoney(0, currency, false)}`
+                      : formatMoney(deltaVal, currency, privacyMode, { signed: true });
+                  const deltaColor = isReturn
+                    ? deltaVal > 0
+                      ? 'text-emerald-400'
+                      : deltaVal < 0
+                      ? 'text-rose-400'
+                      : 'text-zinc-400'
+                    : deltaVal < 0
+                    ? 'text-rose-400'
+                    : 'text-zinc-400';
+
+                  return (
+                    <div className="flex flex-col items-end text-right shrink-0">
+                      <div className="font-mono text-sm font-semibold text-white tabular-nums leading-tight">
+                        {formatMoney(pt.balance, currency, privacyMode)}
+                      </div>
+                      <div className={`font-mono text-xs tabular-nums leading-tight mt-0.5 ${deltaColor}`}>
+                        {dateStr} ({deltaStr})
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
 
-              <div className="relative flex-1 flex items-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] p-3 min-h-[260px] lg:min-h-[380px] overflow-x-auto obsidian-scroll">
+              <div className="relative flex-1 flex items-center rounded-2xl bg-transparent border-0 p-2 min-h-[260px] lg:min-h-[380px] overflow-x-auto obsidian-scroll">
                 {closedTrades.length === 0 ? (
                   <div className="w-full flex items-center justify-center py-8">
                     <EmptyStateCandles
@@ -1220,8 +1356,8 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                           x2="0"
                           y2={returnPctSvg.zeroY}
                         >
-                          <stop offset="0%" stopColor="#10B981" stopOpacity="0.28" />
-                          <stop offset="100%" stopColor="#10B981" stopOpacity="0.02" />
+                          <stop offset="0%" stopColor="#10B981" stopOpacity="0.24" />
+                          <stop offset="100%" stopColor="#10B981" stopOpacity="0.01" />
                         </linearGradient>
                         <linearGradient
                           id="returnNegGrad"
@@ -1231,8 +1367,8 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                           x2="0"
                           y2={returnPctSvg.h - returnPctSvg.padBottom}
                         >
-                          <stop offset="0%" stopColor="#F43F5E" stopOpacity="0.02" />
-                          <stop offset="100%" stopColor="#F43F5E" stopOpacity="0.28" />
+                          <stop offset="0%" stopColor="#F43F5E" stopOpacity="0.01" />
+                          <stop offset="100%" stopColor="#F43F5E" stopOpacity="0.24" />
                         </linearGradient>
                         <clipPath id="returnAboveZero">
                           <rect x="0" y="0" width={returnPctSvg.w} height={returnPctSvg.zeroY} />
@@ -1247,7 +1383,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         </clipPath>
                       </defs>
 
-                      {/* Horizontal gridlines + Y-axis labels (subtle dashed 0% baseline) */}
+                      {/* 4 subtle horizontal hairline gridlines + Y-axis labels */}
                       {returnPctSvg.ticks.map((tk) => (
                         <g key={`${tk.label}_${tk.y.toFixed(1)}`}>
                           <line
@@ -1255,8 +1391,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                             x2={returnPctSvg.w - returnPctSvg.padRight}
                             y1={tk.y}
                             y2={tk.y}
-                            stroke={tk.isZero ? 'rgba(255,255,255,0.24)' : 'rgba(255,255,255,0.06)'}
-                            strokeDasharray={tk.isZero ? '4 4' : '2 4'}
+                            stroke="rgba(255,255,255,0.06)"
                             strokeWidth="1"
                           />
                           <text
@@ -1271,6 +1406,17 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                           </text>
                         </g>
                       ))}
+                      {returnPctSvg.showExtraZeroLine && (
+                        <line
+                          x1={returnPctSvg.padLeft}
+                          x2={returnPctSvg.w - returnPctSvg.padRight}
+                          y1={returnPctSvg.zeroY}
+                          y2={returnPctSvg.zeroY}
+                          stroke="rgba(255,255,255,0.14)"
+                          strokeDasharray="3 3"
+                          strokeWidth="1"
+                        />
+                      )}
 
                       {/* Split Area Fill: Emerald above 0%, Rose below 0% */}
                       {returnPctSvg.areaD && (
@@ -1296,13 +1442,13 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         </>
                       )}
 
-                      {/* Split Stroke Line: Emerald above 0%, Rose below 0% */}
+                      {/* Split Smooth Cubic Bezier Stroke Line: Emerald above 0%, Rose below 0% */}
                       <motion.path
                         key={`return-pos-line-${returnPctSvg.coords.length}`}
                         d={returnPctSvg.lineD}
                         fill="none"
                         stroke="#10B981"
-                        strokeWidth="2.5"
+                        strokeWidth={2.5}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         clipPath="url(#returnAboveZero)"
@@ -1315,7 +1461,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         d={returnPctSvg.lineD}
                         fill="none"
                         stroke="#F43F5E"
-                        strokeWidth="2.5"
+                        strokeWidth={2.5}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         clipPath="url(#returnBelowZero)"
@@ -1324,32 +1470,89 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         transition={{ duration: 0.52, ease: 'easeOut' }}
                       />
 
-                      {returnPctSvg.coords.map((pt, idx) => {
-                        const isPos = pt.cumulativeReturnPct >= 0;
+                      {/* X-axis Start / Midpoint Date / End Date labels */}
+                      {(() => {
+                        const cs = returnPctSvg.coords;
+                        if (cs.length === 0) return null;
+                        const lastIdx = cs.length - 1;
+                        const midIdx = Math.floor(lastIdx / 2);
+                        const labelY = returnPctSvg.h - 6;
                         return (
+                          <g>
+                            <text
+                              x={cs[0].x}
+                              y={labelY}
+                              textAnchor={cs.length === 1 ? 'middle' : 'start'}
+                              fill="#71717A"
+                              fontSize="10"
+                              className="font-num"
+                            >
+                              Start
+                            </text>
+                            {cs.length >= 3 && (
+                              <text
+                                x={cs[midIdx].x}
+                                y={labelY}
+                                textAnchor="middle"
+                                fill="#71717A"
+                                fontSize="10"
+                                className="font-num"
+                              >
+                                {formatDayMonth(cs[midIdx].time)}
+                              </text>
+                            )}
+                            {cs.length >= 2 && (
+                              <text
+                                x={cs[lastIdx].x}
+                                y={labelY}
+                                textAnchor="end"
+                                fill="#71717A"
+                                fontSize="10"
+                                className="font-num"
+                              >
+                                {formatDayMonth(cs[lastIdx].time)}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })()}
+
+                      {(() => {
+                        const hitW =
+                          returnPctSvg.coords.length > 1
+                            ? Math.max(
+                                24,
+                                (returnPctSvg.w - returnPctSvg.padLeft - returnPctSvg.padRight) /
+                                  (returnPctSvg.coords.length - 1)
+                              )
+                            : returnPctSvg.w;
+                        return returnPctSvg.coords.map((pt, idx) => (
                           <g key={`ret_${pt.time}_${idx}`}>
                             {hoverPointIdx === idx && (
-                              <line
-                                x1={pt.x}
-                                x2={pt.x}
-                                y1={returnPctSvg.padTop}
-                                y2={returnPctSvg.h - returnPctSvg.padBottom}
-                                stroke={isPos ? 'rgba(16,185,129,0.35)' : 'rgba(244,63,94,0.35)'}
-                                strokeDasharray="3 3"
-                              />
+                              <>
+                                <line
+                                  x1={pt.x}
+                                  x2={pt.x}
+                                  y1={returnPctSvg.padTop}
+                                  y2={returnPctSvg.h - returnPctSvg.padBottom}
+                                  stroke="rgba(255,255,255,0.22)"
+                                  strokeDasharray="3 3"
+                                  strokeWidth="1"
+                                />
+                                <circle
+                                  cx={pt.x}
+                                  cy={pt.y}
+                                  r={4.5}
+                                  fill="#FFFFFF"
+                                  stroke="#141419"
+                                  strokeWidth="2"
+                                />
+                              </>
                             )}
-                            <circle
-                              cx={pt.x}
-                              cy={pt.y}
-                              r={hoverPointIdx === idx ? 5 : 3}
-                              fill={isPos ? '#10B981' : '#F43F5E'}
-                              stroke="#0D0D11"
-                              strokeWidth="2"
-                            />
                             <rect
-                              x={pt.x - 16}
+                              x={pt.x - hitW / 2}
                               y={0}
-                              width={32}
+                              width={hitW}
                               height={returnPctSvg.h}
                               fill="transparent"
                               className="cursor-pointer"
@@ -1357,8 +1560,8 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                               onClick={() => setHoverPointIdx(idx)}
                             />
                           </g>
-                        );
-                      })}
+                        ));
+                      })()}
                     </svg>
 
                     {/* Clean Floating Hover Tooltip for Cumulative Return % Chart */}
@@ -1431,21 +1634,20 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                           x2="0"
                           y2={drawdownSvg.gradEndY}
                         >
-                          <stop offset="0%" stopColor="#F43F5E" stopOpacity="0.02" />
-                          <stop offset="100%" stopColor="#F43F5E" stopOpacity="0.28" />
+                          <stop offset="0%" stopColor="#F43F5E" stopOpacity="0.01" />
+                          <stop offset="100%" stopColor="#F43F5E" stopOpacity="0.24" />
                         </linearGradient>
                       </defs>
 
-                      {/* Horizontal gridlines + Y-axis labels (0.0% baseline at top) */}
+                      {/* 4 subtle horizontal hairline gridlines + Y-axis labels */}
                       {drawdownSvg.ticks.map((tk, i) => (
-                        <g key={tk.label}>
+                        <g key={`${tk.label}_${i}`}>
                           <line
                             x1={drawdownSvg.padLeft}
                             x2={drawdownSvg.w - drawdownSvg.padRight}
                             y1={tk.y}
                             y2={tk.y}
-                            stroke={i === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.06)'}
-                            strokeDasharray={i === 0 ? '4 4' : '2 4'}
+                            stroke="rgba(255,255,255,0.06)"
                             strokeWidth="1"
                           />
                           <text
@@ -1476,7 +1678,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         d={drawdownSvg.lineD}
                         fill="none"
                         stroke="#F43F5E"
-                        strokeWidth="2.5"
+                        strokeWidth={2.5}
                         strokeLinecap="round"
                         strokeLinejoin="round"
                         initial={{ pathLength: 0 }}
@@ -1484,38 +1686,98 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         transition={{ duration: 0.52, ease: 'easeOut' }}
                       />
 
-                      {drawdownSvg.coords.map((pt, idx) => (
-                        <g key={`dd_${pt.time}_${idx}`}>
-                          {hoverPointIdx === idx && (
-                            <line
-                              x1={pt.x}
-                              x2={pt.x}
-                              y1={drawdownSvg.padTop}
-                              y2={drawdownSvg.h - drawdownSvg.padBottom}
-                              stroke="rgba(244,63,94,0.35)"
-                              strokeDasharray="3 3"
+                      {/* X-axis Start / Midpoint Date / End Date labels */}
+                      {(() => {
+                        const cs = drawdownSvg.coords;
+                        if (cs.length === 0) return null;
+                        const lastIdx = cs.length - 1;
+                        const midIdx = Math.floor(lastIdx / 2);
+                        const labelY = drawdownSvg.h - 6;
+                        return (
+                          <g>
+                            <text
+                              x={cs[0].x}
+                              y={labelY}
+                              textAnchor={cs.length === 1 ? 'middle' : 'start'}
+                              fill="#71717A"
+                              fontSize="10"
+                              className="font-num"
+                            >
+                              Start
+                            </text>
+                            {cs.length >= 3 && (
+                              <text
+                                x={cs[midIdx].x}
+                                y={labelY}
+                                textAnchor="middle"
+                                fill="#71717A"
+                                fontSize="10"
+                                className="font-num"
+                              >
+                                {formatDayMonth(cs[midIdx].time)}
+                              </text>
+                            )}
+                            {cs.length >= 2 && (
+                              <text
+                                x={cs[lastIdx].x}
+                                y={labelY}
+                                textAnchor="end"
+                                fill="#71717A"
+                                fontSize="10"
+                                className="font-num"
+                              >
+                                {formatDayMonth(cs[lastIdx].time)}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })()}
+
+                      {(() => {
+                        const hitW =
+                          drawdownSvg.coords.length > 1
+                            ? Math.max(
+                                24,
+                                (drawdownSvg.w - drawdownSvg.padLeft - drawdownSvg.padRight) /
+                                  (drawdownSvg.coords.length - 1)
+                              )
+                            : drawdownSvg.w;
+                        return drawdownSvg.coords.map((pt, idx) => (
+                          <g key={`dd_${pt.time}_${idx}`}>
+                            {hoverPointIdx === idx && (
+                              <>
+                                <line
+                                  x1={pt.x}
+                                  x2={pt.x}
+                                  y1={drawdownSvg.padTop}
+                                  y2={drawdownSvg.h - drawdownSvg.padBottom}
+                                  stroke="rgba(255,255,255,0.22)"
+                                  strokeDasharray="3 3"
+                                  strokeWidth="1"
+                                />
+                                <circle
+                                  cx={pt.x}
+                                  cy={pt.y}
+                                  r={4.5}
+                                  fill="#FFFFFF"
+                                  stroke="#141419"
+                                  strokeWidth="2"
+                                />
+                              </>
+                            )}
+                            <rect
+                              x={pt.x - hitW / 2}
+                              y={0}
+                              width={hitW}
+                              height={drawdownSvg.h}
+                              fill="transparent"
+                              className="cursor-pointer"
+                              onMouseEnter={() => setHoverPointIdx(idx)}
+                              onClick={() => setHoverPointIdx(idx)}
                             />
-                          )}
-                          <circle
-                            cx={pt.x}
-                            cy={pt.y}
-                            r={hoverPointIdx === idx ? 5 : 3}
-                            fill="#F43F5E"
-                            stroke="#0D0D11"
-                            strokeWidth="2"
-                          />
-                          <rect
-                            x={pt.x - 16}
-                            y={0}
-                            width={32}
-                            height={drawdownSvg.h}
-                            fill="transparent"
-                            className="cursor-pointer"
-                            onMouseEnter={() => setHoverPointIdx(idx)}
-                            onClick={() => setHoverPointIdx(idx)}
-                          />
-                        </g>
-                      ))}
+                          </g>
+                        ));
+                      })()}
                     </svg>
 
                     {/* Clean hover tooltip for Drawdown Underwater Chart */}
@@ -1559,76 +1821,99 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                     })()}
                   </>
                 )}
-
-                {/* Tiny 28px floating AI sparkle icon in bottom-right corner of Account Balance Curve */}
-                <button
-                  type="button"
-                  onClick={() => setAiCoachOpen(true)}
-                  title="AI Coach Analysis (up to 25 closed trades)"
-                  aria-label="Open AI Coach Analysis"
-                  className="absolute bottom-2.5 right-2.5 h-7 w-7 rounded-full bg-[#22222A]/95 border border-white/[0.14] text-[#F4F4F5] hover:bg-[#F4F4F5] hover:text-[#09090B] flex items-center justify-center shadow-lg transition-colors cursor-pointer"
-                >
-                  <Sparkles className="h-3.5 w-3.5" />
-                </button>
               </div>
             </motion.div>
 
-            {/* Right (5 cols): Visual 4-Block Statistics */}
+            {/* Right (5 cols): Symmetrical Unified Statistics */}
             <motion.div
               {...bentoMotion(0.18)}
-              className="lg:col-span-5 rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col justify-between gap-3 lg:h-full"
+              className="lg:col-span-5 bg-[#141419] rounded-2xl border border-white/[0.06] p-4 flex flex-col lg:h-full"
             >
-              <h3 className="text-sm font-semibold text-[#F4F4F5]">{t(lang, 'statistics')}</h3>
+              <h3 className="text-xs font-mono tracking-[0.14em] text-zinc-200 uppercase mb-3">
+                STATISTICS
+              </h3>
 
-              {/* Block 1: Outcome Ratio Bar */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-zinc-400">Outcome Ratio</span>
-                  <div className="flex items-center gap-2.5 font-num text-[11px]">
-                    <span className="text-emerald-400">{overview.winCount} Win</span>
-                    <span className="text-zinc-400">{overview.bepCount} BEP</span>
-                    <span className="text-rose-400">{overview.lossCount} Loss</span>
+              {/* Upper Unified Box */}
+              <div className="bg-white/[0.02] rounded-2xl border border-white/[0.06] divide-y divide-white/[0.06] overflow-hidden">
+                {/* Row 1: Outcome Bar */}
+                <div className="p-3.5 space-y-2.5">
+                  <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden flex">
+                    {(() => {
+                      const totalOutcomes =
+                        overview.winCount + overview.bepCount + overview.lossCount;
+                      if (totalOutcomes <= 0) return null;
+                      return (
+                        <motion.div
+                          initial={{ scaleX: 0 }}
+                          animate={{ scaleX: 1 }}
+                          transition={{ duration: 0.48, delay: 0.12, ease: BENTO_EASE }}
+                          style={{ transformOrigin: 'left' }}
+                          className="flex h-full w-full"
+                        >
+                          <div
+                            className="bg-emerald-500 h-full transition-[width] duration-300 ease-out"
+                            style={{ width: `${(overview.winCount / totalOutcomes) * 100}%` }}
+                          />
+                          <div
+                            className="bg-zinc-500 h-full transition-[width] duration-300 ease-out"
+                            style={{ width: `${(overview.bepCount / totalOutcomes) * 100}%` }}
+                          />
+                          <div
+                            className="bg-rose-500 h-full transition-[width] duration-300 ease-out"
+                            style={{ width: `${(overview.lossCount / totalOutcomes) * 100}%` }}
+                          />
+                        </motion.div>
+                      );
+                    })()}
+                  </div>
+                  <div className="grid grid-cols-3 items-center text-xs font-mono tabular-nums">
+                    <span className="inline-flex items-center gap-1.5 text-emerald-400">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
+                      {overview.winCount} Wins
+                    </span>
+                    <span className="inline-flex items-center justify-center gap-1.5 text-zinc-400">
+                      <span className="h-1.5 w-1.5 rounded-full bg-zinc-500 shrink-0" />
+                      {overview.bepCount} BEP
+                    </span>
+                    <span className="inline-flex items-center justify-end gap-1.5 text-rose-400">
+                      <span className="h-1.5 w-1.5 rounded-full bg-rose-500 shrink-0" />
+                      {overview.lossCount} Losses
+                    </span>
                   </div>
                 </div>
-                <div className="h-2 w-full rounded-full bg-[#22222A] overflow-hidden flex">
-                  {closedTrades.length > 0 && (
-                    <motion.div
-                      initial={{ scaleX: 0 }}
-                      animate={{ scaleX: 1 }}
-                      transition={{ duration: 0.48, delay: 0.12, ease: BENTO_EASE }}
-                      style={{ transformOrigin: 'left' }}
-                      className="flex h-full w-full"
-                    >
-                      <div
-                        className="bg-emerald-500 h-full transition-[width] duration-300 ease-out"
-                        style={{ width: `${(overview.winCount / closedTrades.length) * 100}%` }}
-                      />
-                      <div
-                        className="bg-zinc-500 h-full transition-[width] duration-300 ease-out"
-                        style={{ width: `${(overview.bepCount / closedTrades.length) * 100}%` }}
-                      />
-                      <div
-                        className="bg-rose-500 h-full transition-[width] duration-300 ease-out"
-                        style={{ width: `${(overview.lossCount / closedTrades.length) * 100}%` }}
-                      />
-                    </motion.div>
-                  )}
-                </div>
-              </div>
 
-              {/* Block 2: Avg Win vs Loss & Best vs Worst Tug-of-War Bars */}
-              <div className="space-y-2.5 pt-2.5 border-t border-white/[0.06]">
-                {/* Avg Win vs Avg Loss */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-xs gap-2">
-                    <span className="font-num font-semibold text-emerald-400 truncate">
-                      Avg Win {formatMoney(overview.avgWin, currency, privacyMode)}
-                    </span>
-                    <span className="font-num font-semibold text-rose-400 truncate">
-                      Avg Loss -{formatMoney(overview.avgLoss, currency, privacyMode)}
-                    </span>
+                {/* Row 2: Avg Win | R:R | Avg Loss */}
+                <div className="p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-mono text-zinc-400">Avg Win</div>
+                      <div className="text-sm font-mono font-semibold text-emerald-400 tabular-nums truncate">
+                        {overview.avgWin > 0
+                          ? formatMoney(overview.avgWin, currency, privacyMode, { signed: true })
+                          : formatMoney(0, currency, privacyMode)}
+                      </div>
+                    </div>
+
+                    <div className="bg-white/[0.05] px-2.5 py-0.5 rounded-lg text-[11px] font-mono text-zinc-300 shrink-0 tabular-nums">
+                      R:R 1:
+                      {overview.avgLoss > 0
+                        ? (overview.avgWin / overview.avgLoss).toFixed(2)
+                        : overview.avgWin > 0
+                        ? '∞'
+                        : '0.00'}
+                    </div>
+
+                    <div className="min-w-0 text-right">
+                      <div className="text-[11px] font-mono text-zinc-400">Avg Loss</div>
+                      <div className="text-sm font-mono font-semibold text-rose-400 tabular-nums truncate">
+                        {overview.avgLoss > 0
+                          ? `-${formatMoney(overview.avgLoss, currency, privacyMode)}`
+                          : formatMoney(0, currency, privacyMode)}
+                      </div>
+                    </div>
                   </div>
-                  <div className="h-1.5 w-full rounded-full bg-[#22222A] overflow-hidden flex">
+
+                  <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden flex">
                     <motion.div
                       initial={{ scaleX: 0 }}
                       animate={{ scaleX: 1 }}
@@ -1651,17 +1936,29 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                   </div>
                 </div>
 
-                {/* Best vs Worst */}
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-xs gap-2">
-                    <span className="font-num font-semibold text-emerald-400 truncate">
-                      Best {formatMoney(overview.bestTrade, currency, privacyMode, { signed: true })}
-                    </span>
-                    <span className="font-num font-semibold text-rose-400 truncate">
-                      Worst {formatMoney(overview.worstTrade, currency, privacyMode)}
-                    </span>
+                {/* Row 3: Largest Win | Largest Loss */}
+                <div className="p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-mono text-zinc-400">Largest Win</div>
+                      <div className="text-sm font-mono font-semibold text-emerald-400 tabular-nums truncate">
+                        {overview.bestTrade > 0
+                          ? formatMoney(overview.bestTrade, currency, privacyMode, { signed: true })
+                          : formatMoney(0, currency, privacyMode)}
+                      </div>
+                    </div>
+
+                    <div className="min-w-0 text-right">
+                      <div className="text-[11px] font-mono text-zinc-400">Largest Loss</div>
+                      <div className="text-sm font-mono font-semibold text-rose-400 tabular-nums truncate">
+                        {overview.worstTrade < 0
+                          ? formatMoney(overview.worstTrade, currency, privacyMode)
+                          : formatMoney(0, currency, privacyMode)}
+                      </div>
+                    </div>
                   </div>
-                  <div className="h-1.5 w-full rounded-full bg-[#22222A] overflow-hidden flex">
+
+                  <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden flex">
                     <motion.div
                       initial={{ scaleX: 0 }}
                       animate={{ scaleX: 1 }}
@@ -1687,81 +1984,108 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                 </div>
               </div>
 
-              {/* Block 3: Long vs Short Mini-Tiles */}
-              <div className="grid grid-cols-2 gap-2.5 pt-2.5 border-t border-white/[0.06]">
-                <div className="rounded-xl bg-[#0D0D11] border border-white/[0.06] p-3">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[11px] font-semibold text-emerald-400">LONG</span>
-                    <span className="font-num text-[11px] text-zinc-400">
-                      {overview.longsCount} · {overview.longWr.toFixed(0)}%
+              {/* Lower Unified 2x4 Grid */}
+              <div className="mt-3 bg-white/[0.02] rounded-2xl border border-white/[0.06] grid grid-cols-2 [&>*:nth-child(even)]:border-l [&>*:nth-child(n+3)]:border-t [&>*]:border-white/[0.06] overflow-hidden">
+                {/* Row 1 Col 1: LONG */}
+                <div className="p-3.5 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono font-semibold text-emerald-400">
+                      ↗ LONG
+                    </span>
+                    <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                      {overview.longsCount} trades
                     </span>
                   </div>
-                  <div
-                    className={`font-num text-base font-bold mt-1 truncate ${
-                      overview.longPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                  >
-                    {formatMoney(overview.longPnl, currency, privacyMode, { signed: true })}
+                  <div className="text-base font-mono font-semibold text-white mt-1.5 tabular-nums">
+                    {overview.longWr.toFixed(0)}% WR
+                  </div>
+                  <div className="h-1 w-full rounded-full bg-white/[0.06] mt-2 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-emerald-500 transition-[width] duration-300 ease-out"
+                      style={{ width: `${Math.min(100, Math.max(0, overview.longWr))}%` }}
+                    />
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-[#0D0D11] border border-white/[0.06] p-3">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[11px] font-semibold text-rose-400">SHORT</span>
-                    <span className="font-num text-[11px] text-zinc-400">
-                      {overview.shortsCount} · {overview.shortWr.toFixed(0)}%
+                {/* Row 1 Col 2: SHORT */}
+                <div className="p-3.5 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono font-semibold text-rose-400">
+                      ↘ SHORT
+                    </span>
+                    <span className="text-[11px] font-mono text-zinc-400 tabular-nums">
+                      {overview.shortsCount} trades
                     </span>
                   </div>
-                  <div
-                    className={`font-num text-base font-bold mt-1 truncate ${
-                      overview.shortPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                  >
-                    {formatMoney(overview.shortPnl, currency, privacyMode, { signed: true })}
+                  <div className="text-base font-mono font-semibold text-white mt-1.5 tabular-nums">
+                    {overview.shortWr.toFixed(0)}% WR
+                  </div>
+                  <div className="h-1 w-full rounded-full bg-white/[0.06] mt-2 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-rose-500 transition-[width] duration-300 ease-out"
+                      style={{ width: `${Math.min(100, Math.max(0, overview.shortWr))}%` }}
+                    />
                   </div>
                 </div>
-              </div>
 
-              {/* Block 4: 2x3 Highlights Grid */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-3 gap-y-2.5 pt-2.5 border-t border-white/[0.06]">
-                <div>
-                  <div className="text-[11px] text-zinc-500">Total Trades</div>
-                  <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
-                    {filteredTrades.length}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-zinc-500">Avg R-Multiple</div>
-                  <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
-                    {formatR(overview.avgR)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[11px] text-zinc-500">Expectancy</div>
+                {/* Row 2 Col 1: Expectancy */}
+                <div className="p-3.5 min-w-0">
+                  <div className="text-[11px] font-mono text-zinc-400">Expectancy</div>
                   <div
-                    className={`font-num text-sm font-semibold mt-0.5 truncate ${
+                    className={`text-xs font-mono font-semibold mt-1 truncate tabular-nums ${
                       overview.expectancy >= 0 ? 'text-emerald-400' : 'text-rose-400'
                     }`}
                   >
-                    {formatMoney(overview.expectancy, currency, privacyMode, { signed: true })}
+                    {formatMoney(overview.expectancy, currency, privacyMode, { signed: true })} ·{' '}
+                    {formatR(overview.avgR)}
                   </div>
                 </div>
-                <div>
-                  <div className="text-[11px] text-zinc-500">Max Drawdown</div>
-                  <div className="font-num text-sm font-semibold text-rose-400 mt-0.5">
-                    -{overview.maxDdPct.toFixed(2)}%
+
+                {/* Row 2 Col 2: Max Drawdown */}
+                <div className="p-3.5 min-w-0">
+                  <div className="text-[11px] font-mono text-zinc-400">Max Drawdown</div>
+                  <div className="text-xs font-mono font-semibold text-rose-400 mt-1 truncate tabular-nums">
+                    {overview.maxDdPct > 0
+                      ? `-${overview.maxDdPct.toFixed(2)}% · -${formatMoney(
+                          overview.maxDdDollar,
+                          currency,
+                          privacyMode
+                        )}`
+                      : `0.00% · ${formatMoney(0, currency, privacyMode)}`}
                   </div>
                 </div>
-                <div>
-                  <div className="text-[11px] text-zinc-500">Best Win Streak</div>
-                  <div className="font-num text-sm font-semibold text-emerald-400 mt-0.5">
-                    {overview.bestStreak}
+
+                {/* Row 3 Col 1: Best / Worst Streak */}
+                <div className="p-3.5 min-w-0">
+                  <div className="text-[11px] font-mono text-zinc-400">Best / Worst Streak</div>
+                  <div className="text-xs font-mono font-semibold mt-1 tabular-nums">
+                    <span className="text-emerald-400">{overview.bestStreak}W</span>
+                    <span className="text-zinc-500 mx-1">/</span>
+                    <span className="text-rose-400">{overview.worstStreak}L</span>
                   </div>
                 </div>
-                <div>
-                  <div className="text-[11px] text-zinc-500">Total Fees</div>
-                  <div className="font-num text-sm font-semibold text-zinc-300 mt-0.5 truncate">
-                    {formatMoney(overview.totalFees, currency, privacyMode)}
+
+                {/* Row 3 Col 2: Avg. Hold Time */}
+                <div className="p-3.5 min-w-0">
+                  <div className="text-[11px] font-mono text-zinc-400">Avg. Hold Time</div>
+                  <div className="text-xs font-mono font-semibold text-white mt-1 tabular-nums">
+                    {overview.avgHoldLabel}
+                  </div>
+                </div>
+
+                {/* Row 4 Col 1: Top Strategy */}
+                <div className="p-3.5 min-w-0">
+                  <div className="text-[11px] font-mono text-zinc-400">Top Strategy</div>
+                  <div className="text-xs font-mono font-semibold text-white truncate mt-1">
+                    {overview.topStrategy}
+                  </div>
+                </div>
+
+                {/* Row 4 Col 2: Top Pair */}
+                <div className="p-3.5 min-w-0">
+                  <div className="text-[11px] font-mono text-zinc-400">Top Pair</div>
+                  <div className="text-xs font-mono font-semibold text-white truncate mt-1">
+                    {overview.topPair ? <PairLabel pair={overview.topPair} /> : '—'}
                   </div>
                 </div>
               </div>
@@ -2288,76 +2612,70 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                                 }}
                               />
 
-                              {/* X-axis trade label with hollow SVG capsule */}
+                              {/* X-axis trade label (#tradeNumber + pair) */}
                               {(() => {
-                                const numStr = String(it.tradeNumber);
                                 const showPair = items.length <= 7;
-                                const pillH = 14;
-                                const pillW = Math.max(18, numStr.length * 5.6 + 8);
-                                const pairEstW = showPair ? it.pairLabel.length * 5.8 : 0;
-                                const gapPx = showPair ? 4 : 0;
-                                const totalW = pillW + gapPx + pairEstW;
-                                const startX = cx - totalW / 2;
-                                const pillY = h - 18;
-                                const centerY = pillY + pillH / 2;
                                 return (
-                                  <g>
-                                    <rect
-                                      x={startX}
-                                      y={pillY}
-                                      width={pillW}
-                                      height={pillH}
-                                      rx="7"
-                                      fill="none"
-                                      stroke={
-                                        isHovered
-                                          ? 'rgba(244,244,245,0.85)'
-                                          : 'rgba(161,161,170,0.55)'
-                                      }
-                                      strokeWidth="1"
-                                    />
-                                    <text
-                                      x={startX + pillW / 2}
-                                      y={centerY + 0.5}
-                                      textAnchor="middle"
-                                      dominantBaseline="central"
-                                      fill={isHovered ? '#F4F4F5' : '#A1A1AA'}
-                                      fontSize="8.5"
+                                  <text
+                                    x={cx}
+                                    y={h - 10.5}
+                                    textAnchor="middle"
+                                    dominantBaseline="central"
+                                  >
+                                    <tspan
+                                      fill="#71717A"
+                                      fontSize="9"
                                       fontWeight={500}
                                       style={{
                                         fontFamily:
-                                          'ui-sans-serif, system-ui, -apple-system, sans-serif',
+                                          'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
                                         fontVariantNumeric: 'tabular-nums',
                                       }}
                                     >
-                                      {numStr}
-                                    </text>
-                                    {showPair && (
-                                      <text
-                                        x={startX + pillW + gapPx}
-                                        y={centerY + 0.5}
-                                        textAnchor="start"
-                                        dominantBaseline="central"
-                                        fill={isHovered ? '#F4F4F5' : '#71717A'}
-                                        fontSize="9.5"
-                                        fontWeight={isHovered ? 600 : 400}
-                                        className="font-num"
-                                      >
-                                        {(() => {
-                                          const { prefix, rest } = splitPairPrefix(it.pairLabel);
-                                          if (!prefix) return it.pairLabel;
-                                          return (
-                                            <>
-                                              <tspan fontSize="7" fillOpacity="0.45" fontWeight={500}>
-                                                {prefix}
-                                              </tspan>
-                                              <tspan dx="1">{rest}</tspan>
-                                            </>
-                                          );
-                                        })()}
-                                      </text>
-                                    )}
-                                  </g>
+                                      #{it.tradeNumber}
+                                    </tspan>
+                                    {showPair && (() => {
+                                      const { prefix, rest } = splitPairPrefix(it.pairLabel);
+                                      const pairFill = isHovered ? '#F4F4F5' : '#A1A1AA';
+                                      const pairWeight = isHovered ? 600 : 500;
+                                      if (!prefix) {
+                                        return (
+                                          <tspan
+                                            dx="3"
+                                            fill={pairFill}
+                                            fontSize="9.5"
+                                            fontWeight={pairWeight}
+                                            className="font-num"
+                                          >
+                                            {it.pairLabel}
+                                          </tspan>
+                                        );
+                                      }
+                                      return (
+                                        <>
+                                          <tspan
+                                            dx="3"
+                                            fill={pairFill}
+                                            fillOpacity="0.45"
+                                            fontSize="7"
+                                            fontWeight={500}
+                                            className="font-num"
+                                          >
+                                            {prefix}
+                                          </tspan>
+                                          <tspan
+                                            dx="1"
+                                            fill={pairFill}
+                                            fontSize="9.5"
+                                            fontWeight={pairWeight}
+                                            className="font-num"
+                                          >
+                                            {rest}
+                                          </tspan>
+                                        </>
+                                      );
+                                    })()}
+                                  </text>
                                 );
                               })()}
 
