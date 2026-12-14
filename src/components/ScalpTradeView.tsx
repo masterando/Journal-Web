@@ -175,7 +175,7 @@ export function ScalpTradeView({
         exit={{ opacity: 0, scale: 0.97, y: 6 }}
         transition={obsidianSpring}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[380px] max-h-[90vh] overflow-y-auto obsidian-scroll rounded-3xl bg-[#0B0B0E] border border-white/[0.08] shadow-[0_24px_80px_rgba(0,0,0,0.85)] p-3.5 space-y-2.5"
+        className="w-full max-w-[460px] max-h-[90vh] overflow-y-auto obsidian-scroll rounded-3xl bg-[#0B0B0E] border border-white/[0.08] shadow-[0_24px_80px_rgba(0,0,0,0.85)] p-5 sm:p-6 space-y-3.5"
       >
         {/* Minimal Centered Header */}
         <div className="flex items-center justify-center pt-0.5 pb-1">

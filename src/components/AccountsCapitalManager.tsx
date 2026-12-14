@@ -1,5 +1,15 @@
-import { useMemo, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, Plus, Trash2, Wallet, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
+  MoreVertical,
+  Pencil,
+  Plus,
+  Trash2,
+  Wallet,
+  X,
+} from 'lucide-react';
 import {
   Account,
   CapitalTransaction,
@@ -10,6 +20,7 @@ import { getAccountBalance } from '../utils/calculations';
 import { formatDateTime, formatMoney } from '../utils/format';
 import { uid } from '../utils/storage';
 import { EmptyStateCandles } from './EmptyStateCandles';
+import { ObsidianSelect } from './ObsidianSelect';
 
 interface AccountsCapitalManagerProps {
   data: JournalDataV9;
@@ -39,15 +50,44 @@ export function AccountsCapitalManager({
   const [editingStart, setEditingStart] = useState(false);
   const [startDraft, setStartDraft] = useState('');
 
+  const [editNameTarget, setEditNameTarget] = useState<Account | null>(null);
+  const [editNameDraft, setEditNameDraft] = useState('');
+
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferFromId, setTransferFromId] = useState('');
+  const [transferToId, setTransferToId] = useState('');
+  const [transferAmount, setTransferAmount] = useState('');
+  const [transferNote, setTransferNote] = useState('');
+
   const activeAccount = useMemo(
     () => data.accounts.find((a) => a.id === selectedId) ?? data.accounts[0] ?? null,
     [data.accounts, selectedId]
   );
 
-  const accountBalance = useMemo(() => {
-    if (!activeAccount) return 0;
-    return getAccountBalance(activeAccount, data.capitalTransactions, data.trades, data.partialExits);
-  }, [activeAccount, data]);
+  const accountBalances = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const acc of data.accounts) {
+      map.set(
+        acc.id,
+        getAccountBalance(acc, data.capitalTransactions, data.trades, data.partialExits)
+      );
+    }
+    return map;
+  }, [data.accounts, data.capitalTransactions, data.trades, data.partialExits]);
+
+  const accountBalance = activeAccount ? accountBalances.get(activeAccount.id) ?? 0 : 0;
+
+  useEffect(() => {
+    if (!editNameTarget && !transferOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (editNameTarget) setEditNameTarget(null);
+        if (transferOpen) setTransferOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editNameTarget, transferOpen]);
 
   const accountTxs = useMemo(() => {
     if (!activeAccount) return [];
@@ -148,6 +188,126 @@ export function AccountsCapitalManager({
     setEditingStart(false);
   };
 
+  const openEditNameModal = (acc: Account) => {
+    setEditNameTarget(acc);
+    setEditNameDraft(acc.name);
+  };
+
+  const editNameTrimmed = editNameDraft.trim();
+  const editNameDuplicate = Boolean(
+    editNameTarget &&
+      editNameTrimmed &&
+      data.accounts.some(
+        (a) =>
+          a.id !== editNameTarget.id &&
+          a.name.trim().toLowerCase() === editNameTrimmed.toLowerCase()
+      )
+  );
+  const editNameError = !editNameTarget
+    ? null
+    : !editNameTrimmed
+    ? 'Account name cannot be empty.'
+    : editNameDuplicate
+    ? 'An account with this name already exists.'
+    : null;
+
+  const handleSaveAccountName = () => {
+    if (!editNameTarget || editNameError) return;
+    onUpdateData((prev) => ({
+      ...prev,
+      accounts: prev.accounts.map((a) =>
+        a.id === editNameTarget.id ? { ...a, name: editNameTrimmed } : a
+      ),
+    }));
+    setEditNameTarget(null);
+    setEditNameDraft('');
+  };
+
+  const openTransferModal = () => {
+    if (data.accounts.length < 2) return;
+    const fromId = activeAccount?.id ?? data.accounts[0]?.id ?? '';
+    const toId = data.accounts.find((a) => a.id !== fromId)?.id ?? '';
+    setTransferFromId(fromId);
+    setTransferToId(toId);
+    setTransferAmount('');
+    setTransferNote('');
+    setTransferOpen(true);
+  };
+
+  const handleTransferFromChange = (nextFromId: string) => {
+    setTransferFromId(nextFromId);
+    if (nextFromId === transferToId) {
+      const fallbackTo = data.accounts.find((a) => a.id !== nextFromId)?.id ?? '';
+      setTransferToId(fallbackTo);
+    }
+  };
+
+  const fromAccount = data.accounts.find((a) => a.id === transferFromId) ?? null;
+  const toAccount = data.accounts.find((a) => a.id === transferToId && a.id !== transferFromId) ?? null;
+  const fromAccountBalance = fromAccount ? accountBalances.get(fromAccount.id) ?? 0 : 0;
+
+  const parsedTransferAmount = useMemo(() => {
+    const trimmed = transferAmount.trim();
+    if (!trimmed) return null;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : null;
+  }, [transferAmount]);
+
+  const transferAmountError =
+    parsedTransferAmount === null
+      ? null
+      : parsedTransferAmount <= 0
+      ? 'Enter an amount greater than 0.'
+      : parsedTransferAmount > fromAccountBalance
+      ? `Exceeds available balance (${formatMoney(
+          fromAccountBalance,
+          data.settings.displayCurrency,
+          privacyMode
+        )}).`
+      : null;
+
+  const canSubmitTransfer = Boolean(
+    fromAccount &&
+      toAccount &&
+      fromAccount.id !== toAccount.id &&
+      parsedTransferAmount !== null &&
+      parsedTransferAmount > 0 &&
+      parsedTransferAmount <= fromAccountBalance
+  );
+
+  const handleConfirmTransfer = () => {
+    if (!canSubmitTransfer || !fromAccount || !toAccount || parsedTransferAmount === null) return;
+    const now = Date.now();
+    const userNote = transferNote.trim();
+    const fromTx: CapitalTransaction = {
+      id: uid('cap'),
+      accountId: fromAccount.id,
+      type: 'WITHDRAWAL',
+      amount: parsedTransferAmount,
+      note: userNote
+        ? `Transfer to ${toAccount.name} — ${userNote}`
+        : `Transfer to ${toAccount.name}`,
+      timestamp: now,
+    };
+    const toTx: CapitalTransaction = {
+      id: uid('cap'),
+      accountId: toAccount.id,
+      type: 'DEPOSIT',
+      amount: parsedTransferAmount,
+      note: userNote
+        ? `Transfer from ${fromAccount.name} — ${userNote}`
+        : `Transfer from ${fromAccount.name}`,
+      timestamp: now,
+    };
+    onUpdateData((prev) => ({
+      ...prev,
+      capitalTransactions: [fromTx, toTx, ...prev.capitalTransactions],
+    }));
+    setTransferOpen(false);
+    setTransferAmount('');
+    setTransferNote('');
+  };
+
   const deleteConfirmModal = deleteTarget && (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
       <div className="w-full max-w-sm rounded-3xl bg-[#141417] border border-white/[0.1] p-6 space-y-4">
@@ -175,6 +335,225 @@ export function AccountsCapitalManager({
     </div>
   );
 
+  const editNameModal = editNameTarget && (
+    <div
+      onClick={() => setEditNameTarget(null)}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Edit account name for ${editNameTarget.name}`}
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 backdrop-blur-md p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm bg-[#0B0B0E] border border-white/[0.08] rounded-3xl shadow-2xl shadow-black/80 p-6 space-y-4"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-[#F4F4F5]">Edit Account Name</h3>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Update the label without affecting balance or history.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setEditNameTarget(null)}
+            aria-label="Close"
+            className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div>
+          <label htmlFor="edit-account-name-input" className="block text-xs text-zinc-400 mb-1.5">
+            Account Name
+          </label>
+          <input
+            id="edit-account-name-input"
+            type="text"
+            autoFocus
+            value={editNameDraft}
+            onChange={(e) => setEditNameDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !editNameError) {
+                e.preventDefault();
+                handleSaveAccountName();
+              }
+            }}
+            placeholder="e.g. Main Account"
+            className="w-full px-3.5 py-2.5 text-sm bg-[#121216] border border-white/[0.08] rounded-xl text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
+          />
+          {editNameError && (
+            <p className="text-[11px] text-rose-400 mt-1.5">{editNameError}</p>
+          )}
+        </div>
+
+        <div className="flex gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={() => setEditNameTarget(null)}
+            className="flex-1 py-2.5 rounded-full bg-[#16161B] border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={Boolean(editNameError)}
+            onClick={handleSaveAccountName}
+            className="flex-1 py-2.5 rounded-full bg-[#F4F4F5] hover:bg-white text-[#09090B] text-xs font-semibold transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
+  const transferModal = transferOpen && data.accounts.length >= 2 && (
+    <div
+      onClick={() => setTransferOpen(false)}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Transfer between accounts"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 backdrop-blur-md p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-[440px] rounded-3xl bg-[#0B0B0E] border border-white/[0.08] shadow-2xl shadow-black/80 p-5 sm:p-6 space-y-4"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="text-base font-semibold text-[#F4F4F5]">Transfer Capital</h3>
+          <button
+            type="button"
+            onClick={() => setTransferOpen(false)}
+            aria-label="Close"
+            className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-3.5">
+          {/* Row 1: From & To Side-by-Side */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="min-w-0">
+              <label className="block text-xs text-zinc-400 mb-1.5">From Account</label>
+              <ObsidianSelect
+                value={transferFromId}
+                onChange={handleTransferFromChange}
+                ariaLabel="From Account"
+                fullWidth
+                triggerClassName="bg-[#121216] border-white/[0.08] h-10 text-xs sm:text-sm text-[#F4F4F5]"
+                options={data.accounts.map((acc) => ({
+                  value: acc.id,
+                  label: `${acc.name} (${formatMoney(
+                    accountBalances.get(acc.id) ?? 0,
+                    data.settings.displayCurrency,
+                    privacyMode
+                  )})`,
+                }))}
+              />
+            </div>
+
+            <div className="min-w-0">
+              <label className="block text-xs text-zinc-400 mb-1.5">To Account</label>
+              <ObsidianSelect
+                value={transferToId}
+                onChange={setTransferToId}
+                ariaLabel="To Account"
+                fullWidth
+                align="right"
+                triggerClassName="bg-[#121216] border-white/[0.08] h-10 text-xs sm:text-sm text-[#F4F4F5]"
+                options={data.accounts
+                  .filter((acc) => acc.id !== transferFromId)
+                  .map((acc) => ({
+                    value: acc.id,
+                    label: `${acc.name} (${formatMoney(
+                      accountBalances.get(acc.id) ?? 0,
+                      data.settings.displayCurrency,
+                      privacyMode
+                    )})`,
+                  }))}
+              />
+            </div>
+          </div>
+
+          {/* Row 2: Half-Width Amount */}
+          <div className="w-1/2 pr-1.5">
+            <div className="flex items-center justify-between gap-2 mb-1.5">
+              <label htmlFor="transfer-amount-input" className="text-xs text-zinc-400 shrink-0">
+                Amount ($)
+              </label>
+              <span className="font-num text-[11px] text-zinc-500 truncate">
+                Avail:{' '}
+                {formatMoney(
+                  fromAccountBalance,
+                  data.settings.displayCurrency,
+                  privacyMode
+                )}
+              </span>
+            </div>
+            <input
+              id="transfer-amount-input"
+              type="number"
+              step="any"
+              min="0"
+              inputMode="decimal"
+              autoFocus
+              value={transferAmount}
+              onChange={(e) => setTransferAmount(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && canSubmitTransfer) {
+                  e.preventDefault();
+                  handleConfirmTransfer();
+                }
+              }}
+              placeholder="500"
+              className="font-num w-full h-10 px-3.5 text-sm bg-[#121216] border border-white/[0.08] rounded-xl text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
+            />
+            {transferAmountError && (
+              <p className="text-[11px] text-rose-400 mt-1.5">{transferAmountError}</p>
+            )}
+          </div>
+
+          {/* Row 3: 2-Row Note */}
+          <div>
+            <label htmlFor="transfer-note-input" className="block text-xs text-zinc-400 mb-1.5">
+              Note (optional)
+            </label>
+            <textarea
+              id="transfer-note-input"
+              rows={2}
+              value={transferNote}
+              onChange={(e) => setTransferNote(e.target.value)}
+              placeholder="e.g. Rebalance margin"
+              className="w-full resize-none bg-[#121216] border border-white/[0.08] rounded-xl px-3.5 py-2.5 text-sm text-[#F4F4F5] placeholder:text-zinc-600 focus:outline-none focus:border-white/25 transition-colors"
+            />
+          </div>
+        </div>
+
+        {/* Footer Buttons: Compact & Bottom-Right */}
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={() => setTransferOpen(false)}
+            className="px-4 py-2 rounded-full bg-[#16161B] border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!canSubmitTransfer}
+            onClick={handleConfirmTransfer}
+            className="px-5 py-2 rounded-full bg-[#F4F4F5] hover:bg-white text-[#09090B] text-xs font-semibold transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+          >
+            Transfer
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+
   if (mode === 'fullscreen') {
     return (
       <>
@@ -186,22 +565,46 @@ export function AccountsCapitalManager({
               {data.accounts.map((acc) => {
                 const isSelected = activeAccount?.id === acc.id && !showNewForm;
                 return (
-                  <button
+                  <div
                     key={acc.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedId(acc.id);
-                      setShowNewForm(false);
-                      setEditingStart(false);
-                    }}
-                    className={`px-4 py-2.5 rounded-2xl text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`inline-flex items-center rounded-2xl transition-colors whitespace-nowrap shrink-0 ${
                       isSelected
-                        ? 'bg-[#F4F4F5] text-[#09090B] font-semibold'
-                        : 'bg-[#16161B] border border-white/[0.12] text-zinc-300 hover:text-[#F4F4F5] hover:border-white/[0.22]'
+                        ? 'bg-[#F4F4F5] text-[#09090B]'
+                        : 'bg-[#16161B] border border-white/[0.12] text-zinc-300 hover:border-white/[0.22]'
                     }`}
                   >
-                    {acc.name}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedId(acc.id);
+                        setShowNewForm(false);
+                        setEditingStart(false);
+                      }}
+                      className={`pl-4 pr-2 py-2.5 text-sm transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'text-[#09090B] font-semibold'
+                          : 'text-zinc-300 hover:text-[#F4F4F5] font-medium'
+                      }`}
+                    >
+                      {acc.name}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openEditNameModal(acc);
+                      }}
+                      title={`Edit ${acc.name}`}
+                      aria-label={`Edit account name ${acc.name}`}
+                      className={`mr-2 p-1.5 rounded-xl transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'text-zinc-600 hover:text-[#09090B] hover:bg-black/[0.08]'
+                          : 'text-zinc-500 hover:text-[#F4F4F5] hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      <MoreVertical className="h-[13px] w-[13px]" />
+                    </button>
+                  </div>
                 );
               })}
               <button
@@ -357,28 +760,44 @@ export function AccountsCapitalManager({
                         Log deposits or profit withdrawals for {activeAccount.name}.
                       </p>
                     </div>
-                    <div className="inline-flex rounded-2xl bg-[#16161B] border border-white/[0.1] p-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <div className="inline-flex rounded-2xl bg-[#16161B] border border-white/[0.1] p-1">
+                        <button
+                          type="button"
+                          onClick={() => setTxType('DEPOSIT')}
+                          className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                            txType === 'DEPOSIT'
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          Deposit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTxType('WITHDRAWAL')}
+                          className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                            txType === 'WITHDRAWAL'
+                              ? 'bg-rose-500/20 text-rose-400'
+                              : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          Withdrawal
+                        </button>
+                      </div>
                       <button
                         type="button"
-                        onClick={() => setTxType('DEPOSIT')}
-                        className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                          txType === 'DEPOSIT'
-                            ? 'bg-emerald-500/20 text-emerald-400'
-                            : 'text-zinc-400 hover:text-zinc-200'
-                        }`}
+                        disabled={data.accounts.length < 2}
+                        onClick={openTransferModal}
+                        title={
+                          data.accounts.length < 2
+                            ? 'Add another account to transfer'
+                            : 'Transfer between accounts'
+                        }
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-2xl bg-[#16161B] border border-white/[0.1] text-xs font-semibold text-zinc-200 hover:text-white hover:border-white/[0.22] transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
                       >
-                        Deposit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setTxType('WITHDRAWAL')}
-                        className={`px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                          txType === 'WITHDRAWAL'
-                            ? 'bg-rose-500/20 text-rose-400'
-                            : 'text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        Withdrawal
+                        <ArrowLeftRight className="h-3.5 w-3.5" />
+                        Transfer
                       </button>
                     </div>
                   </div>
@@ -496,6 +915,8 @@ export function AccountsCapitalManager({
           </div>
         </div>
         {deleteConfirmModal}
+        {editNameModal}
+        {transferModal}
       </>
     );
   }
@@ -507,22 +928,46 @@ export function AccountsCapitalManager({
         {data.accounts.map((acc) => {
           const isSelected = activeAccount?.id === acc.id && !showNewForm;
           return (
-            <button
+            <div
               key={acc.id}
-              type="button"
-              onClick={() => {
-                setSelectedId(acc.id);
-                setShowNewForm(false);
-                setEditingStart(false);
-              }}
-              className={`px-3.5 py-2 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center rounded-full transition-colors whitespace-nowrap shrink-0 ${
                 isSelected
                   ? 'bg-[#F4F4F5] text-[#09090B]'
-                  : 'bg-[#1D1D22] text-zinc-300 hover:text-[#F4F4F5]'
+                  : 'bg-[#1D1D22] text-zinc-300'
               }`}
             >
-              {acc.name}
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedId(acc.id);
+                  setShowNewForm(false);
+                  setEditingStart(false);
+                }}
+                className={`pl-3.5 pr-1.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'text-[#09090B]'
+                    : 'text-zinc-300 hover:text-[#F4F4F5]'
+                }`}
+              >
+                {acc.name}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  openEditNameModal(acc);
+                }}
+                title={`Edit ${acc.name}`}
+                aria-label={`Edit account name ${acc.name}`}
+                className={`mr-1.5 p-1 rounded-full transition-colors cursor-pointer ${
+                  isSelected
+                    ? 'text-zinc-600 hover:text-[#09090B] hover:bg-black/[0.08]'
+                    : 'text-zinc-500 hover:text-[#F4F4F5] hover:bg-white/[0.08]'
+                }`}
+              >
+                <MoreVertical className="h-[13px] w-[13px]" />
+              </button>
+            </div>
           );
         })}
         <button
@@ -591,7 +1036,18 @@ export function AccountsCapitalManager({
           <div className="rounded-3xl bg-[#141417] border border-white/[0.08] p-5">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <div className="text-xs text-zinc-400">{activeAccount.name}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs text-zinc-400">{activeAccount.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => openEditNameModal(activeAccount)}
+                    title="Edit account name"
+                    aria-label={`Edit account name ${activeAccount.name}`}
+                    className="p-1 rounded-lg text-zinc-500 hover:text-[#F4F4F5] hover:bg-white/[0.06] transition-colors cursor-pointer"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                </div>
                 <div className="font-num text-2xl sm:text-3xl font-bold text-[#F4F4F5] mt-1">
                   {formatMoney(accountBalance, data.settings.displayCurrency, privacyMode)}
                 </div>
@@ -667,26 +1123,42 @@ export function AccountsCapitalManager({
 
           {/* Deposit / Withdrawal Form */}
           <div className="rounded-3xl bg-[#141417] border border-white/[0.08] p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-sm font-semibold text-[#F4F4F5]">Capital Flow</span>
-              <div className="inline-flex rounded-full bg-[#1D1D22] p-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="inline-flex rounded-full bg-[#1D1D22] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setTxType('DEPOSIT')}
+                    className={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                      txType === 'DEPOSIT' ? 'bg-emerald-500/20 text-emerald-400' : 'text-zinc-400'
+                    }`}
+                  >
+                    Deposit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTxType('WITHDRAWAL')}
+                    className={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                      txType === 'WITHDRAWAL' ? 'bg-rose-500/20 text-rose-400' : 'text-zinc-400'
+                    }`}
+                  >
+                    Withdrawal
+                  </button>
+                </div>
                 <button
                   type="button"
-                  onClick={() => setTxType('DEPOSIT')}
-                  className={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                    txType === 'DEPOSIT' ? 'bg-emerald-500/20 text-emerald-400' : 'text-zinc-400'
-                  }`}
+                  disabled={data.accounts.length < 2}
+                  onClick={openTransferModal}
+                  title={
+                    data.accounts.length < 2
+                      ? 'Add another account to transfer'
+                      : 'Transfer between accounts'
+                  }
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#1D1D22] border border-white/[0.08] text-xs font-medium text-zinc-200 hover:text-white hover:bg-[#25252C] transition-colors disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
                 >
-                  Deposit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setTxType('WITHDRAWAL')}
-                  className={`px-3 py-1 rounded-full text-xs font-medium transition-colors cursor-pointer ${
-                    txType === 'WITHDRAWAL' ? 'bg-rose-500/20 text-rose-400' : 'text-zinc-400'
-                  }`}
-                >
-                  Withdrawal
+                  <ArrowLeftRight className="h-3 w-3" />
+                  Transfer
                 </button>
               </div>
             </div>
@@ -791,6 +1263,8 @@ export function AccountsCapitalManager({
       )}
 
       {deleteConfirmModal}
+      {editNameModal}
+      {transferModal}
     </div>
   );
 

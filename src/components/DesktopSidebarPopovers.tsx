@@ -47,6 +47,7 @@ interface DesktopSettingsMenuPopoverProps {
   activeSubPage: SettingsSubPage | null;
   privacyMode: boolean;
   isRiskEditLocked: boolean;
+  sidebarCollapsed?: boolean;
   onSelectSubPage: (subPage: SettingsSubPage) => void;
   onUpdateSettings: (patch: Partial<JournalSettings>) => void;
   onSetPrivacyMode: (enabled: boolean) => void;
@@ -59,6 +60,7 @@ export function DesktopSettingsMenuPopover({
   activeSubPage,
   privacyMode,
   isRiskEditLocked,
+  sidebarCollapsed = false,
   onSelectSubPage,
   onUpdateSettings,
   onSetPrivacyMode,
@@ -248,7 +250,9 @@ export function DesktopSettingsMenuPopover({
           exit={{ opacity: 0, scale: 0.97, y: 4 }}
           transition={obsidianSpring}
           style={{ transformOrigin: 'bottom left' }}
-          className="hidden md:block fixed bottom-3 left-[236px] z-50 w-[264px] max-h-[calc(100vh-24px)] rounded-2xl bg-[#16161B] border border-white/[0.12] shadow-2xl shadow-black/70 p-2 select-none"
+          className={`hidden md:block fixed ${
+            sidebarCollapsed ? 'left-2 bottom-[84px]' : 'bottom-3 left-[236px]'
+          } z-50 w-[264px] max-h-[calc(100vh-24px)] rounded-2xl bg-[#16161B] border border-white/[0.12] shadow-2xl shadow-black/70 p-2 select-none`}
         >
       {/* Trading & AI */}
       <div className="space-y-0.5" onMouseEnter={() => setActivePref(null)}>
@@ -408,6 +412,7 @@ interface DesktopAccountPopoverProps {
   open: boolean;
   popoverRef: React.RefObject<HTMLDivElement | null>;
   cloudSync: CloudSyncControls;
+  sidebarCollapsed?: boolean;
   onRequestSignOut: () => void;
 }
 
@@ -415,6 +420,7 @@ export function DesktopAccountPopover({
   open,
   popoverRef,
   cloudSync,
+  sidebarCollapsed = false,
   onRequestSignOut,
 }: DesktopAccountPopoverProps) {
   const [authBusy, setAuthBusy] = useState(false);
@@ -456,7 +462,9 @@ export function DesktopAccountPopover({
           exit={{ opacity: 0, scale: 0.97, y: 4 }}
           transition={obsidianSpring}
           style={{ transformOrigin: 'bottom left' }}
-          className="hidden md:block fixed bottom-[66px] left-3 z-50 w-[264px] rounded-2xl bg-[#16161B] border border-white/[0.12] shadow-2xl shadow-black/70 p-3.5 space-y-3"
+          className={`hidden md:block fixed ${
+            sidebarCollapsed ? 'left-[58px] bottom-2.5' : 'bottom-[66px] left-3'
+          } z-50 w-[264px] rounded-2xl bg-[#16161B] border border-white/[0.12] shadow-2xl shadow-black/70 p-3.5 space-y-3`}
         >
       {cloudSync.user ? (
         <>

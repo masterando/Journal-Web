@@ -87,6 +87,7 @@ export interface MtmUpdate {
   unrealizedPnlR: number;
   unrealizedPnlPercent: number;
   note: string;
+  source?: string;
 }
 
 export interface PartialExit {

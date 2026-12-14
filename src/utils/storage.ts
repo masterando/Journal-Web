@@ -616,6 +616,9 @@ export function normalizeBackupData(raw: unknown): JournalDataV9 {
         unrealizedPnlR: Number(m.unrealizedPnlR ?? 0),
         unrealizedPnlPercent: Number(m.unrealizedPnlPercent ?? 0),
         note: String(m.note ?? ''),
+        ...(typeof m.source === 'string' && m.source.trim()
+          ? { source: m.source.trim() }
+          : {}),
       }))
     : [];
 
@@ -950,3 +953,42 @@ export function importTradesFromCsv(csvText: string, defaultAccountId: string, s
   }
   return imported;
 }
+
+const ORIGINAL_SL_MAP_KEY = 'journal_original_sl_map';
+
+function loadOriginalSlMap(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(ORIGINAL_SL_MAP_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, number>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveOriginalSlMap(map: Record<string, number>): void {
+  try {
+    window.localStorage.setItem(ORIGINAL_SL_MAP_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function saveOriginalSlForTrade(tradeId: string, stopLossPrice: number | null): void {
+  if (stopLossPrice === null || !Number.isFinite(stopLossPrice) || stopLossPrice <= 0) return;
+  const map = loadOriginalSlMap();
+  map[tradeId] = stopLossPrice;
+  saveOriginalSlMap(map);
+}
+
+export function popOriginalSlForTrade(tradeId: string): number | null {
+  const map = loadOriginalSlMap();
+  const saved = map[tradeId];
+  if (Object.prototype.hasOwnProperty.call(map, tradeId)) {
+    delete map[tradeId];
+    saveOriginalSlMap(map);
+  }
+  return typeof saved === 'number' && Number.isFinite(saved) && saved > 0 ? saved : null;
+}
+

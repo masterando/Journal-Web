@@ -8,6 +8,8 @@ import {
   Coins,
   Eye,
   EyeOff,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   Zap,
 } from 'lucide-react';
@@ -25,6 +27,7 @@ import { RiskLockModal } from './components/RiskLockModal';
 import { RulesTab } from './components/RulesTab';
 import { ScalpTradeView } from './components/ScalpTradeView';
 import { CloudSyncControls, SettingsView } from './components/SettingsView';
+import { TitleBar } from './components/TitleBar';
 import { TradeFormModal } from './components/TradeFormModal';
 import {
   CloudBackupPreview,
@@ -78,7 +81,20 @@ export default function App() {
   });
 
   // Overlay views & desktop sidebar popovers
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return true;
+    return window.matchMedia('(min-width: 768px)').matches;
+  });
   const [scalpOpen, setScalpOpen] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px)');
+    const handleChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', handleChange);
+    return () => mq.removeEventListener('change', handleChange);
+  }, []);
   const [settingsSubPage, setSettingsSubPage] = useState<SettingsSubPage | null>(null);
   const [openedSettingsFromHome, setOpenedSettingsFromHome] = useState(false);
   const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
@@ -497,7 +513,7 @@ export default function App() {
   const isRiskEditLocked = useMemo(
     () =>
       data.settings.lastRiskLimitSavedAtMillis > 0 &&
-      data.settings.lastRiskLimitSavedAtMillis + 24 * 3600 * 1000 > nowMillis,
+      data.settings.lastRiskLimitSavedAtMillis + 7 * 24 * 3600 * 1000 > nowMillis,
     [data.settings.lastRiskLimitSavedAtMillis, nowMillis]
   );
 
@@ -741,31 +757,105 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="min-h-screen bg-[#09090B] text-[#F4F4F5] flex">
+    <div className="h-screen bg-[#09090B] text-[#F4F4F5] flex flex-col overflow-hidden">
+      <TitleBar
+        onOpenSettings={() => {
+          setSettingsMenuOpen(false);
+          setAccountPopoverOpen(false);
+          setOpenedSettingsFromHome(true);
+          setSettingsSubPage('HOME');
+        }}
+      />
+      <div className="flex-1 min-h-0 flex relative overflow-hidden">
       {/* Desktop Left Sidebar (EXACTLY 4 tabs + ScalpTrade — ALWAYS visible on desktop) */}
-      <aside className="hidden md:flex md:flex-col md:w-[228px] md:shrink-0 md:fixed md:inset-y-0 md:left-0 bg-[#141418] border-r border-white/[0.10] px-3 py-5 z-30">
+      <motion.aside
+        initial={false}
+        animate={{ width: sidebarCollapsed ? 52 : 228 }}
+        transition={{
+          duration: 0.2,
+          delay: sidebarCollapsed ? 0.05 : 0,
+          ease: [0.22, 1, 0.36, 1],
+        }}
+        className={`hidden md:flex md:flex-col md:fixed md:top-9 md:bottom-0 md:left-0 overflow-hidden transition-colors duration-200 z-30 ${
+          sidebarCollapsed
+            ? 'bg-transparent border-r border-transparent px-1.5 pt-2.5 pb-2.5'
+            : 'bg-[#141418] border-r border-white/[0.10] px-3 py-5'
+        }`}
+      >
         {/* Brand + Compact Balance Pill underneath (NO Equity label, NO pulsing dot) */}
-        <div className="flex items-start gap-2.5 px-1.5 mb-6">
-          <JournalLogo size={32} />
-          <div className="min-w-0">
-            <div className="text-base font-bold tracking-tight text-[#F4F4F5] leading-tight">
-              Journal
-            </div>
-            <div className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#1C1C23] border border-white/[0.10] font-num text-xs font-semibold text-zinc-200">
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.span
-                  key={privacyMode ? 'masked' : 'visible'}
-                  initial={{ filter: 'blur(4px)', opacity: 0 }}
-                  animate={{ filter: 'blur(0px)', opacity: 1 }}
-                  exit={{ filter: 'blur(4px)', opacity: 0 }}
-                  transition={{ duration: 0.16, ease: obsidianEase }}
-                  className="inline-block privacy-blur-transition"
+        <div
+          className={`flex items-start ${
+            sidebarCollapsed ? 'pl-0.5 mb-5' : 'justify-between gap-2 px-1.5 mb-6'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            {sidebarCollapsed ? (
+              <button
+                type="button"
+                onClick={() => setSidebarCollapsed(false)}
+                className="group tap-press w-9 h-9 shrink-0 rounded-xl flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] transition-colors cursor-pointer"
+                aria-label="Open sidebar"
+                title="Open sidebar"
+              >
+                <span className="relative flex items-center justify-center w-5 h-5">
+                  <span className="flex items-center justify-center transition-opacity duration-[120ms] opacity-100 group-hover:opacity-0">
+                    <JournalLogo size={20} />
+                  </span>
+                  <PanelLeftOpen className="absolute inset-0 m-auto h-[18px] w-[18px] transition-opacity duration-[120ms] opacity-0 group-hover:opacity-100" />
+                </span>
+              </button>
+            ) : (
+              <JournalLogo size={32} />
+            )}
+
+            <AnimatePresence initial={false}>
+              {!sidebarCollapsed && (
+                <motion.div
+                  key="sidebar-brand-text"
+                  initial={{ opacity: 0 }}
+                  animate={{
+                    opacity: 1,
+                    transition: { duration: 0.18, delay: 0.1, ease: 'easeOut' },
+                  }}
+                  exit={{
+                    opacity: 0,
+                    transition: { duration: 0.09, ease: 'easeOut' },
+                  }}
+                  className="min-w-0 whitespace-nowrap overflow-hidden"
                 >
-                  {formattedBalance}
-                </motion.span>
-              </AnimatePresence>
-            </div>
+                  <div className="text-base font-bold tracking-tight text-[#F4F4F5] leading-tight">
+                    Journal
+                  </div>
+                  <div className="inline-block mt-1 px-2.5 py-0.5 rounded-full bg-[#1C1C23] border border-white/[0.10] font-num text-xs font-semibold text-zinc-200">
+                    <AnimatePresence mode="wait" initial={false}>
+                      <motion.span
+                        key={privacyMode ? 'masked' : 'visible'}
+                        initial={{ filter: 'blur(4px)', opacity: 0 }}
+                        animate={{ filter: 'blur(0px)', opacity: 1 }}
+                        exit={{ filter: 'blur(4px)', opacity: 0 }}
+                        transition={{ duration: 0.16, ease: obsidianEase }}
+                        className="inline-block privacy-blur-transition"
+                      >
+                        {formattedBalance}
+                      </motion.span>
+                    </AnimatePresence>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
+
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              className="tap-press p-1.5 -mr-1 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.06] transition-colors cursor-pointer shrink-0"
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
         {/* Navigation Links: Rules, Future, ScalpTrade, Spot, Recap */}
@@ -773,7 +863,13 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleSelectMainTab('RULES')}
-            className={`relative w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer border border-transparent ${
+            title={sidebarCollapsed ? t(lang, 'rules') : undefined}
+            aria-label={t(lang, 'rules')}
+            className={`relative z-10 flex items-center justify-start rounded-xl text-sm font-medium transition-colors cursor-pointer border border-transparent overflow-hidden ${
+              sidebarCollapsed
+                ? 'w-9 h-9 mx-auto pl-2.5 pr-0'
+                : 'w-full gap-2.5 px-3 py-2'
+            } ${
               activeTab === 'RULES' && settingsSubPage === null
                 ? 'text-white'
                 : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
@@ -786,16 +882,40 @@ export default function App() {
                 className="absolute inset-0 z-0 pointer-events-none rounded-xl bg-[#23232B] border border-white/[0.10]"
               />
             )}
-            <span className="relative z-10 flex items-center gap-2.5">
+            <span className="relative z-10 flex items-center gap-2.5 min-w-0">
               <CheckSquare className="h-4 w-4 shrink-0" />
-              <span>{t(lang, 'rules')}</span>
+              <AnimatePresence initial={false}>
+                {!sidebarCollapsed && (
+                  <motion.span
+                    key="sidebar-label-rules"
+                    initial={{ opacity: 0 }}
+                    animate={{
+                      opacity: 1,
+                      transition: { duration: 0.18, delay: 0.1, ease: 'easeOut' },
+                    }}
+                    exit={{
+                      opacity: 0,
+                      transition: { duration: 0.09, ease: 'easeOut' },
+                    }}
+                    className="whitespace-nowrap overflow-hidden"
+                  >
+                    {t(lang, 'rules')}
+                  </motion.span>
+                )}
+              </AnimatePresence>
             </span>
           </button>
 
           <button
             type="button"
             onClick={() => handleSelectMainTab('FUTURE')}
-            className={`relative w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer border border-transparent ${
+            title={sidebarCollapsed ? t(lang, 'future') : undefined}
+            aria-label={t(lang, 'future')}
+            className={`relative z-10 flex items-center justify-start rounded-xl text-sm font-medium transition-colors cursor-pointer border border-transparent overflow-hidden ${
+              sidebarCollapsed
+                ? 'w-9 h-9 mx-auto pl-2.5 pr-0'
+                : 'w-full gap-2.5 px-3 py-2'
+            } ${
               activeTab === 'FUTURE' && settingsSubPage === null
                 ? 'text-white'
                 : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
@@ -808,9 +928,27 @@ export default function App() {
                 className="absolute inset-0 z-0 pointer-events-none rounded-xl bg-[#23232B] border border-white/[0.10]"
               />
             )}
-            <span className="relative z-10 flex items-center gap-2.5">
+            <span className="relative z-10 flex items-center gap-2.5 min-w-0">
               <CandlestickChart className="h-4 w-4 shrink-0" />
-              <span>{t(lang, 'future')}</span>
+              <AnimatePresence initial={false}>
+                {!sidebarCollapsed && (
+                  <motion.span
+                    key="sidebar-label-future"
+                    initial={{ opacity: 0 }}
+                    animate={{
+                      opacity: 1,
+                      transition: { duration: 0.18, delay: 0.1, ease: 'easeOut' },
+                    }}
+                    exit={{
+                      opacity: 0,
+                      transition: { duration: 0.09, ease: 'easeOut' },
+                    }}
+                    className="whitespace-nowrap overflow-hidden"
+                  >
+                    {t(lang, 'future')}
+                  </motion.span>
+                )}
+              </AnimatePresence>
             </span>
           </button>
 
@@ -820,14 +958,38 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleOpenScalp}
-                className={`relative z-20 tap-press w-full flex items-center justify-start gap-2.5 px-3 py-2.5 rounded-xl text-sm font-semibold cursor-pointer ${
+                title={sidebarCollapsed ? t(lang, 'scalpTrade') : undefined}
+                aria-label={t(lang, 'scalpTrade')}
+                className={`relative z-30 tap-press flex items-center justify-start rounded-xl text-sm font-semibold transition-colors cursor-pointer bg-transparent border border-transparent overflow-hidden ${
+                  sidebarCollapsed
+                    ? 'w-9 h-9 mx-auto pl-2.5 pr-0'
+                    : 'w-full gap-2.5 px-3 py-2'
+                } ${
                   futureLocked
-                    ? 'bg-[#1D1D22] text-zinc-500 opacity-65'
-                    : 'bg-[#F4F4F5] text-[#09090B] hover:bg-white'
+                    ? 'text-zinc-500 opacity-65 hover:bg-white/[0.06]'
+                    : 'text-zinc-100 hover:text-white hover:bg-white/[0.06]'
                 }`}
               >
                 <Zap className="h-4 w-4 fill-current shrink-0" />
-                <span>{t(lang, 'scalpTrade')}</span>
+                <AnimatePresence initial={false}>
+                  {!sidebarCollapsed && (
+                    <motion.span
+                      key="sidebar-label-scalp"
+                      initial={{ opacity: 0 }}
+                      animate={{
+                        opacity: 1,
+                        transition: { duration: 0.18, delay: 0.1, ease: 'easeOut' },
+                      }}
+                      exit={{
+                        opacity: 0,
+                        transition: { duration: 0.09, ease: 'easeOut' },
+                      }}
+                      className="whitespace-nowrap overflow-hidden"
+                    >
+                      {t(lang, 'scalpTrade')}
+                    </motion.span>
+                  )}
+                </AnimatePresence>
               </button>
             </div>
           )}
@@ -835,7 +997,13 @@ export default function App() {
           <button
             type="button"
             onClick={() => handleSelectMainTab('SPOT')}
-            className={`relative w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer border border-transparent ${
+            title={sidebarCollapsed ? t(lang, 'spot') : undefined}
+            aria-label={t(lang, 'spot')}
+            className={`relative z-10 flex items-center justify-start rounded-xl text-sm font-medium transition-colors cursor-pointer border border-transparent overflow-hidden ${
+              sidebarCollapsed
+                ? 'w-9 h-9 mx-auto pl-2.5 pr-0'
+                : 'w-full gap-2.5 px-3 py-2'
+            } ${
               activeTab === 'SPOT' && settingsSubPage === null
                 ? 'text-white'
                 : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
@@ -848,16 +1016,40 @@ export default function App() {
                 className="absolute inset-0 z-0 pointer-events-none rounded-xl bg-[#23232B] border border-white/[0.10]"
               />
             )}
-            <span className="relative z-10 flex items-center gap-2.5">
+            <span className="relative z-10 flex items-center gap-2.5 min-w-0">
               <Coins className="h-4 w-4 shrink-0" />
-              <span>{t(lang, 'spot')}</span>
+              <AnimatePresence initial={false}>
+                {!sidebarCollapsed && (
+                  <motion.span
+                    key="sidebar-label-spot"
+                    initial={{ opacity: 0 }}
+                    animate={{
+                      opacity: 1,
+                      transition: { duration: 0.18, delay: 0.1, ease: 'easeOut' },
+                    }}
+                    exit={{
+                      opacity: 0,
+                      transition: { duration: 0.09, ease: 'easeOut' },
+                    }}
+                    className="whitespace-nowrap overflow-hidden"
+                  >
+                    {t(lang, 'spot')}
+                  </motion.span>
+                )}
+              </AnimatePresence>
             </span>
           </button>
 
           <button
             type="button"
             onClick={() => handleSelectMainTab('RECAP')}
-            className={`relative w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium transition-colors cursor-pointer border border-transparent ${
+            title={sidebarCollapsed ? t(lang, 'recap') : undefined}
+            aria-label={t(lang, 'recap')}
+            className={`relative z-10 flex items-center justify-start rounded-xl text-sm font-medium transition-colors cursor-pointer border border-transparent overflow-hidden ${
+              sidebarCollapsed
+                ? 'w-9 h-9 mx-auto pl-2.5 pr-0'
+                : 'w-full gap-2.5 px-3 py-2'
+            } ${
               activeTab === 'RECAP' && settingsSubPage === null
                 ? 'text-white'
                 : 'text-zinc-300 hover:text-white hover:bg-white/[0.06]'
@@ -870,16 +1062,46 @@ export default function App() {
                 className="absolute inset-0 z-0 pointer-events-none rounded-xl bg-[#23232B] border border-white/[0.10]"
               />
             )}
-            <span className="relative z-10 flex items-center gap-2.5">
+            <span className="relative z-10 flex items-center gap-2.5 min-w-0">
               <BarChart3 className="h-4 w-4 shrink-0" />
-              <span>{t(lang, 'recap')}</span>
+              <AnimatePresence initial={false}>
+                {!sidebarCollapsed && (
+                  <motion.span
+                    key="sidebar-label-recap"
+                    initial={{ opacity: 0 }}
+                    animate={{
+                      opacity: 1,
+                      transition: { duration: 0.18, delay: 0.1, ease: 'easeOut' },
+                    }}
+                    exit={{
+                      opacity: 0,
+                      transition: { duration: 0.09, ease: 'easeOut' },
+                    }}
+                    className="whitespace-nowrap overflow-hidden"
+                  >
+                    {t(lang, 'recap')}
+                  </motion.span>
+                )}
+              </AnimatePresence>
             </span>
           </button>
         </nav>
 
-        {/* Unified Bottom Google Account + Privacy Eye + Settings Box on Desktop Sidebar */}
-        <div className="pt-3 border-t border-white/[0.08]">
-          <div className="w-full rounded-xl bg-[#1C1C23] border border-white/[0.10] px-2.5 py-2 flex items-center justify-between gap-2">
+        {/* Bottom Footer: Collapsed icon stack OR Expanded Google Account + Settings Box */}
+        <div
+          className={`transition-colors duration-200 ${
+            sidebarCollapsed
+              ? 'pt-0 border-t border-transparent'
+              : 'pt-3 border-t border-white/[0.08]'
+          }`}
+        >
+          <div
+            className={`w-full flex transition-colors duration-200 ${
+              sidebarCollapsed
+                ? 'flex-col-reverse items-center gap-2 bg-transparent border border-transparent p-0'
+                : 'flex-row items-center justify-between gap-2 rounded-xl bg-[#1C1C23] border border-white/[0.10] px-2.5 py-2'
+            }`}
+          >
             <button
               ref={accountTriggerRef}
               type="button"
@@ -889,9 +1111,16 @@ export default function App() {
               }}
               aria-expanded={accountPopoverOpen}
               aria-haspopup="dialog"
-              className={`tap-press flex items-center gap-2 flex-1 min-w-0 text-left rounded-lg px-1 py-0.5 -mx-1 cursor-pointer ${
-                accountPopoverOpen ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]'
+              className={`tap-press flex items-center overflow-hidden cursor-pointer transition-colors ${
+                sidebarCollapsed
+                  ? `w-9 h-9 rounded-full justify-start pl-1 pr-0 ${
+                      accountPopoverOpen ? 'ring-2 ring-white/25 bg-white/[0.08]' : 'hover:bg-white/[0.06]'
+                    }`
+                  : `gap-2 flex-1 min-w-0 text-left rounded-lg px-1 py-0.5 -mx-1 ${
+                      accountPopoverOpen ? 'bg-white/[0.08]' : 'hover:bg-white/[0.05]'
+                    }`
               }`}
+              aria-label={authUser ? 'Account & Cloud Sync' : 'Sign in & Cloud Sync'}
               title={authUser ? 'Account & Cloud Sync' : 'Sign in & Cloud Sync'}
             >
               {authUser ? (
@@ -901,44 +1130,92 @@ export default function App() {
                       src={authUser.photoURL}
                       alt={authUser.displayName ?? 'Google Account'}
                       referrerPolicy="no-referrer"
-                      className="w-6 h-6 rounded-full object-cover shrink-0 border border-white/[0.1]"
+                      className={`rounded-full object-cover shrink-0 ${
+                        sidebarCollapsed
+                          ? 'w-7 h-7 border border-white/[0.14]'
+                          : 'w-6 h-6 border border-white/[0.1]'
+                      }`}
                     />
                   ) : (
-                    <div className="w-6 h-6 rounded-full bg-[#1D1D22] border border-white/[0.1] flex items-center justify-center text-[10px] font-semibold text-zinc-200 shrink-0">
+                    <div
+                      className={`rounded-full bg-[#1D1D22] flex items-center justify-center font-semibold text-zinc-200 shrink-0 ${
+                        sidebarCollapsed
+                          ? 'w-7 h-7 border border-white/[0.14] text-[11px]'
+                          : 'w-6 h-6 border border-white/[0.1] text-[10px]'
+                      }`}
+                    >
                       {(authUser.displayName ?? authUser.email ?? 'U').slice(0, 1).toUpperCase()}
                     </div>
                   )}
-                  <span className="text-xs font-medium text-zinc-100 truncate min-w-0">
-                    {authUser.displayName || 'Google Account'}
-                  </span>
+                  <AnimatePresence initial={false}>
+                    {!sidebarCollapsed && (
+                      <motion.span
+                        key="sidebar-account-name"
+                        initial={{ opacity: 0 }}
+                        animate={{
+                          opacity: 1,
+                          transition: { duration: 0.18, delay: 0.1, ease: 'easeOut' },
+                        }}
+                        exit={{
+                          opacity: 0,
+                          transition: { duration: 0.09, ease: 'easeOut' },
+                        }}
+                        className="text-xs font-medium text-zinc-100 truncate min-w-0 whitespace-nowrap overflow-hidden"
+                      >
+                        {authUser.displayName || 'Google Account'}
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
                 </>
               ) : (
                 <>
-                  <svg
-                    viewBox="0 0 24 24"
-                    className="h-4 w-4 shrink-0"
-                    aria-hidden="true"
+                  <span
+                    className={`flex items-center justify-center shrink-0 ${
+                      sidebarCollapsed ? 'w-7 h-7' : ''
+                    }`}
                   >
-                    <path
-                      fill="#EA4335"
-                      d="M12 5.04c1.68 0 3.19.58 4.38 1.71l3.28-3.28C17.68 1.62 15.08.6 12 .6 7.45.6 3.53 3.21 1.64 7.01l3.82 2.96C6.37 7.12 8.96 5.04 12 5.04z"
-                    />
-                    <path
-                      fill="#4285F4"
-                      d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-1.99 3.72-4.93 3.72-8.69z"
-                    />
-                    <path
-                      fill="#FBBC05"
-                      d="M5.46 14.03a6.94 6.94 0 0 1 0-4.06L1.64 7.01a11.4 11.4 0 0 0 0 9.98l3.82-2.96z"
-                    />
-                    <path
-                      fill="#34A853"
-                      d="M12 23.4c3.24 0 5.95-1.07 7.94-2.91l-3.7-2.87c-1.07.72-2.45 1.15-4.24 1.15-3.04 0-5.63-2.08-6.54-4.93l-3.82 2.96C3.53 20.79 7.45 23.4 12 23.4z"
-                    />
-                  </svg>
-                  <span className="text-xs font-medium text-zinc-200 truncate min-w-0">
-                    Sign in
+                    <svg
+                      viewBox="0 0 24 24"
+                      className="h-4 w-4 shrink-0"
+                      aria-hidden="true"
+                    >
+                      <path
+                        fill="#EA4335"
+                        d="M12 5.04c1.68 0 3.19.58 4.38 1.71l3.28-3.28C17.68 1.62 15.08.6 12 .6 7.45.6 3.53 3.21 1.64 7.01l3.82 2.96C6.37 7.12 8.96 5.04 12 5.04z"
+                      />
+                      <path
+                        fill="#4285F4"
+                        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.7 2.87c2.16-1.99 3.72-4.93 3.72-8.69z"
+                      />
+                      <path
+                        fill="#FBBC05"
+                        d="M5.46 14.03a6.94 6.94 0 0 1 0-4.06L1.64 7.01a11.4 11.4 0 0 0 0 9.98l3.82-2.96z"
+                      />
+                      <path
+                        fill="#34A853"
+                        d="M12 23.4c3.24 0 5.95-1.07 7.94-2.91l-3.7-2.87c-1.07.72-2.45 1.15-4.24 1.15-3.04 0-5.63-2.08-6.54-4.93l-3.82 2.96C3.53 20.79 7.45 23.4 12 23.4z"
+                      />
+                    </svg>
                   </span>
+                  <AnimatePresence initial={false}>
+                    {!sidebarCollapsed && (
+                      <motion.span
+                        key="sidebar-account-signin"
+                        initial={{ opacity: 0 }}
+                        animate={{
+                          opacity: 1,
+                          transition: { duration: 0.18, delay: 0.1, ease: 'easeOut' },
+                        }}
+                        exit={{
+                          opacity: 0,
+                          transition: { duration: 0.09, ease: 'easeOut' },
+                        }}
+                        className="text-xs font-medium text-zinc-200 truncate min-w-0 whitespace-nowrap overflow-hidden"
+                      >
+                        Sign in
+                      </motion.span>
+                    )}
+                  </AnimatePresence>
                 </>
               )}
             </button>
@@ -954,7 +1231,9 @@ export default function App() {
                 }}
                 aria-expanded={settingsMenuOpen}
                 aria-haspopup="menu"
-                className={`tap-press p-1 rounded-lg cursor-pointer ${
+                className={`tap-press flex items-center justify-center cursor-pointer transition-colors ${
+                  sidebarCollapsed ? 'w-9 h-9 rounded-xl' : 'p-1 rounded-lg'
+                } ${
                   settingsMenuOpen || settingsSubPage !== null
                     ? 'text-[#F4F4F5] bg-white/[0.10] hover:bg-white/[0.14]'
                     : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06]'
@@ -967,15 +1246,24 @@ export default function App() {
             </div>
           </div>
         </div>
-      </aside>
+      </motion.aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 md:pl-[228px] flex flex-col min-w-0">
+      <motion.div
+        initial={false}
+        animate={{ paddingLeft: isDesktop ? (sidebarCollapsed ? 52 : 228) : 0 }}
+        transition={{
+          duration: 0.2,
+          delay: sidebarCollapsed ? 0.05 : 0,
+          ease: [0.22, 1, 0.36, 1],
+        }}
+        className="flex-1 h-full overflow-y-auto obsidian-scroll flex flex-col min-w-0"
+      >
         {/* Mobile-Only Top Floating Bar (hidden while viewing mobile full-screen Settings) */}
         <header
           className={`${
             settingsSubPage !== null ? 'hidden' : 'md:hidden'
-          } fixed top-0 left-0 right-0 z-40 pointer-events-none px-4 pt-3`}
+          } fixed top-9 left-0 right-0 z-40 pointer-events-none px-4 pt-3`}
         >
           <div className="mx-auto w-full max-w-5xl pointer-events-auto rounded-3xl bg-[#141417]/80 backdrop-blur-md border border-white/[0.10] shadow-lg shadow-black/40 px-4 py-2.5 flex items-center justify-between gap-4">
             {/* Left: App icon + "Journal" + compact balance pill underneath (NO Equity label, NO pulsing dot) */}
@@ -1059,7 +1347,7 @@ export default function App() {
               : 'pt-24 md:pt-5 pb-28 md:pb-8'
           }`}
         >
-          <div className="w-full max-w-[1600px] mx-auto px-4 md:px-6">
+          <div className="w-full max-w-[1600px] md:max-w-[min(1600px,calc(100vw-228px))] mx-auto px-4 md:px-6">
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
                 key={settingsSubPage !== null ? `settings-${settingsSubPage}` : `tab-${activeTab}`}
@@ -1153,6 +1441,7 @@ export default function App() {
             </AnimatePresence>
           </div>
         </main>
+      </motion.div>
       </div>
 
       {/* Desktop Floating Secondary Settings Menu + Cascading Preferences Flyout */}
@@ -1163,6 +1452,7 @@ export default function App() {
         activeSubPage={settingsSubPage}
         privacyMode={privacyMode}
         isRiskEditLocked={isRiskEditLocked}
+        sidebarCollapsed={sidebarCollapsed}
         onSelectSubPage={(page) => {
           setSettingsMenuOpen(false);
           setAccountPopoverOpen(false);
@@ -1178,6 +1468,7 @@ export default function App() {
         open={accountPopoverOpen}
         popoverRef={accountPopoverRef}
         cloudSync={cloudSyncControls}
+        sidebarCollapsed={sidebarCollapsed}
         onRequestSignOut={() => {
           setAccountPopoverOpen(false);
           setSignOutConfirmOpen(true);

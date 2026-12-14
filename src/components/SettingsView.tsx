@@ -91,7 +91,7 @@ interface SettingsViewProps {
   onUpdateData: (updater: (prev: JournalDataV9) => JournalDataV9) => void;
 }
 
-const LOCK_DURATION_MS = 24 * 60 * 60 * 1000;
+const LOCK_DURATION_MS = 7 * 24 * 3600 * 1000;
 
 export function SettingsView({
   data,
@@ -121,7 +121,7 @@ export function SettingsView({
   const [showCustomKey, setShowCustomKey] = useState(false);
   const [hasSavedCustomKey, setHasSavedCustomKey] = useState(() => Boolean(getLocalCustomGeminiKey()));
 
-  // Risk Limit form draft + 24h lock check
+  // Risk Limit form draft + 7-day lock check
   const [riskDraft, setRiskDraft] = useState(() => ({
     defaultRiskPercent: String(data.settings.defaultRiskPercent),
     dailyLossLimitPct: String(data.settings.dailyLossLimitPct),
@@ -1183,10 +1183,10 @@ export function SettingsView({
             {confirmRiskSave && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
                 <div className="w-full max-w-sm rounded-3xl bg-[#141417] border border-white/[0.1] p-6 space-y-4">
-                  <h3 className="text-base font-semibold text-[#F4F4F5]">Lock Risk Limits for 24h?</h3>
+                  <h3 className="text-base font-semibold text-[#F4F4F5]">Lock Risk Limits for 1 week?</h3>
                   <p className="text-xs text-zinc-400 leading-relaxed">
                     Once saved, these Risk Limit parameters will be strictly locked for{' '}
-                    <span className="text-[#F4F4F5] font-semibold">24 hours</span> to protect you from impulsive rule changes mid-session.
+                    <span className="text-[#F4F4F5] font-semibold">7 days</span> to protect you from impulsive rule changes mid-session.
                   </p>
                   <div className="flex gap-2.5 pt-1">
                     <button

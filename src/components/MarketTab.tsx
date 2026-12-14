@@ -27,8 +27,9 @@ import {
 import { formatDateTime, formatMoney, formatPercent, formatPrice, formatR } from '../utils/format';
 import { formatRuleCheckLabel, t } from '../utils/i18n';
 import { fetchLivePrice } from '../utils/livePrices';
-import { uid } from '../utils/storage';
+import { popOriginalSlForTrade, saveOriginalSlForTrade, uid } from '../utils/storage';
 import { EmptyStateCandles } from './EmptyStateCandles';
+import { ManualMtmModal } from './ManualMtmModal';
 import { AnimatedNumber, KpiSheenBar, obsidianEase } from './MotionPrimitives';
 import { ObsidianDatePicker } from './ObsidianDatePicker';
 import { ObsidianSelect } from './ObsidianSelect';
@@ -96,38 +97,10 @@ export function MarketTab({
       return false;
     }
   });
-  const [hoveredCompactId, setHoveredCompactId] = useState<string | null>(null);
-  const hoverIntentTimerRef = useRef<number | null>(null);
-
-  const clearHoverIntent = () => {
-    if (hoverIntentTimerRef.current) {
-      window.clearTimeout(hoverIntentTimerRef.current);
-      hoverIntentTimerRef.current = null;
-    }
-    setHoveredCompactId(null);
-  };
-
-  const handleCardMouseEnter = (tradeId: string) => {
-    if (!compactCards) return;
-    if (hoverIntentTimerRef.current) {
-      window.clearTimeout(hoverIntentTimerRef.current);
-    }
-    hoverIntentTimerRef.current = window.setTimeout(() => {
-      setHoveredCompactId(tradeId);
-      hoverIntentTimerRef.current = null;
-    }, 70);
-  };
-
-  const handleCardMouseLeave = (tradeId: string) => {
-    if (hoverIntentTimerRef.current) {
-      window.clearTimeout(hoverIntentTimerRef.current);
-      hoverIntentTimerRef.current = null;
-    }
-    setHoveredCompactId((prev) => (prev === tradeId ? null : prev));
-  };
+  const [manualMtmQueue, setManualMtmQueue] = useState<Trade[]>([]);
+  const [manualMtmTotal, setManualMtmTotal] = useState(0);
 
   const toggleCompactCards = () => {
-    clearHoverIntent();
     setCompactCards((prev) => {
       const next = !prev;
       try {
@@ -152,7 +125,6 @@ export function MarketTab({
     return () => {
       if (snackbarTimerRef.current) window.clearTimeout(snackbarTimerRef.current);
       if (flashTimerRef.current) window.clearTimeout(flashTimerRef.current);
-      if (hoverIntentTimerRef.current) window.clearTimeout(hoverIntentTimerRef.current);
     };
   }, []);
 
@@ -379,40 +351,47 @@ export function MarketTab({
 
     const updates: MtmUpdate[] = [];
     const usedSources = new Set<string>();
+    const failedIds = new Set<string>();
     let syncedCount = 0;
 
     await Promise.all(
       runningTrades.map(async (tr) => {
-        const res = await fetchLivePrice(tr.pair, tr.marketType);
-        if (!res) return;
-        usedSources.add(res.source);
-        const remainingPct = getRemainingPositionPercent(tr.id, data.partialExits);
-        const calc = calculateTradePnlFromExit({
-          accountBalanceAtEntry: tr.accountBalanceAtEntry,
-          riskPercent: tr.riskPercent,
-          entryPrice: tr.entryPrice,
-          stopLossPrice: tr.stopLossPrice,
-          exitPrice: res.price,
-          side: tr.side,
-          leverage: tr.leverage,
-          feeDollar: 0,
-          fundingDollar: 0,
-          remainingPercent: remainingPct,
-          priorRealizedPnl: 0,
-        });
-        updates.push({
-          id: uid('mtm'),
-          tradeId: tr.id,
-          timestampMillis: Date.now(),
-          markPrice: res.price,
-          unrealizedPnlDollar: calc.pnlDollar,
-          unrealizedPnlR: calc.pnlRMultiple,
-          unrealizedPnlPercent: calc.pnlPercent,
-          note: `Auto-sync via ${res.source}`,
-        });
-        syncedCount += 1;
+        try {
+          const res = await fetchLivePrice(tr.pair, tr.marketType);
+          usedSources.add(res.source);
+          const remainingPct = getRemainingPositionPercent(tr.id, data.partialExits);
+          const calc = calculateTradePnlFromExit({
+            accountBalanceAtEntry: tr.accountBalanceAtEntry,
+            riskPercent: tr.riskPercent,
+            entryPrice: tr.entryPrice,
+            stopLossPrice: tr.stopLossPrice,
+            exitPrice: res.price,
+            side: tr.side,
+            leverage: tr.leverage,
+            feeDollar: 0,
+            fundingDollar: 0,
+            remainingPercent: remainingPct,
+            priorRealizedPnl: 0,
+          });
+          updates.push({
+            id: uid('mtm'),
+            tradeId: tr.id,
+            timestampMillis: Date.now(),
+            markPrice: res.price,
+            unrealizedPnlDollar: calc.pnlDollar,
+            unrealizedPnlR: calc.pnlRMultiple,
+            unrealizedPnlPercent: calc.pnlPercent,
+            note: `Auto-sync via ${res.source}`,
+            source: res.source,
+          });
+          syncedCount += 1;
+        } catch {
+          failedIds.add(tr.id);
+        }
       })
     );
+
+    const failedTrades = runningTrades.filter((tr) => failedIds.has(tr.id));
 
     if (updates.length > 0) {
       const updatedMap = new Map(updates.map((u) => [u.tradeId, u.unrealizedPnlDollar]));
@@ -466,10 +445,13 @@ export function MarketTab({
           : `Synced ${syncedCount}/${runningTrades.length} live prices (${sourcesLabel})`;
       setSyncFeedback(msg);
       showSyncSnackbar(msg, true);
-    } else {
-      const errMsg = 'Live price unavailable for open pair(s)';
-      setSyncFeedback(errMsg);
-      showSyncSnackbar(errMsg, false);
+    } else if (failedTrades.length > 0) {
+      setSyncFeedback(`${failedTrades.length} pair(s) need manual MTM`);
+    }
+
+    if (failedTrades.length > 0) {
+      setManualMtmQueue(failedTrades);
+      setManualMtmTotal(failedTrades.length);
     }
     setSyncingMtm(false);
   };
@@ -482,10 +464,6 @@ export function MarketTab({
       const prevVal = prevLatest?.unrealizedPnlDollar ?? 0;
 
       const res = await fetchLivePrice(tr.pair, tr.marketType);
-      if (!res) {
-        showSyncSnackbar(`Live price unavailable for ${tr.pair}`, false);
-        return;
-      }
 
       const remainingPct = getRemainingPositionPercent(tr.id, data.partialExits);
       const calc = calculateTradePnlFromExit({
@@ -511,6 +489,7 @@ export function MarketTab({
         unrealizedPnlR: calc.pnlRMultiple,
         unrealizedPnlPercent: calc.pnlPercent,
         note: `Auto-sync via ${res.source}`,
+        source: res.source,
       };
 
       onUpdateData((prev) => ({
@@ -543,6 +522,9 @@ export function MarketTab({
       });
       const rLabel = formatR(calc.pnlRMultiple);
       showSyncSnackbar(`${tr.pair} sync @${priceLabel}-${pnlLabel}(${rLabel})`, true);
+    } catch {
+      setManualMtmQueue([tr]);
+      setManualMtmTotal(1);
     } finally {
       setSyncingTradeIds((prev) => {
         const next = { ...prev };
@@ -552,17 +534,116 @@ export function MarketTab({
     }
   };
 
-  const handleQuickBep = (tr: Trade) => {
-    if (tr.isBreakevenMoved) return;
+  const handleSaveManualMtm = (tr: Trade, markPrice: number) => {
+    const prevLatest = getLatestMtmForTrade(tr.id, data.mtmUpdates);
+    const prevVal = prevLatest?.unrealizedPnlDollar ?? 0;
+    const remainingPct = getRemainingPositionPercent(tr.id, data.partialExits);
+    const calc = calculateTradePnlFromExit({
+      accountBalanceAtEntry: tr.accountBalanceAtEntry,
+      riskPercent: tr.riskPercent,
+      entryPrice: tr.entryPrice,
+      stopLossPrice: tr.stopLossPrice,
+      exitPrice: markPrice,
+      side: tr.side,
+      leverage: tr.leverage,
+      feeDollar: 0,
+      fundingDollar: 0,
+      remainingPercent: remainingPct,
+      priorRealizedPnl: 0,
+    });
+
+    const newMtm: MtmUpdate = {
+      id: uid('mtm'),
+      tradeId: tr.id,
+      timestampMillis: Date.now(),
+      markPrice,
+      unrealizedPnlDollar: calc.pnlDollar,
+      unrealizedPnlR: calc.pnlRMultiple,
+      unrealizedPnlPercent: calc.pnlPercent,
+      note: 'Manual',
+      source: 'Manual',
+    };
+
     onUpdateData((prev) => ({
       ...prev,
-      trades: prev.trades.map((item) =>
-        item.id === tr.id
-          ? { ...item, stopLossPrice: item.entryPrice, isBreakevenMoved: true }
-          : item
-      ),
+      mtmUpdates: [...prev.mtmUpdates, newMtm],
     }));
-    showSyncSnackbar(`SL moved to breakeven (${tr.pair})`, true);
+
+    const flashDir: 'green' | 'red' =
+      calc.pnlDollar > prevVal
+        ? 'green'
+        : calc.pnlDollar < prevVal
+        ? 'red'
+        : calc.pnlDollar >= 0
+        ? 'green'
+        : 'red';
+
+    setCardFlashDirs((prev) => ({ ...prev, [tr.id]: flashDir }));
+    if (flashTimerRef.current) {
+      window.clearTimeout(flashTimerRef.current);
+    }
+    flashTimerRef.current = window.setTimeout(() => {
+      setMtmFlashDir(null);
+      setCardFlashDirs({});
+      flashTimerRef.current = null;
+    }, 600);
+
+    const priceLabel = formatPrice(markPrice).replace(/,/g, '');
+    const pnlLabel = formatMoney(calc.pnlDollar, data.settings.displayCurrency, privacyMode, {
+      signed: true,
+    });
+    const rLabel = formatR(calc.pnlRMultiple);
+    showSyncSnackbar(`${tr.pair} sync @${priceLabel}-${pnlLabel}(${rLabel})`, true);
+
+    setManualMtmQueue((prev) => {
+      const next = prev.slice(1);
+      if (next.length === 0) {
+        setManualMtmTotal(0);
+        setSyncFeedback('Manual MTM updated');
+      }
+      return next;
+    });
+  };
+
+  const handleCancelManualMtm = () => {
+    setManualMtmQueue([]);
+    setManualMtmTotal(0);
+  };
+
+  const handleQuickBep = (tr: Trade) => {
+    if (!tr.isBreakevenMoved) {
+      saveOriginalSlForTrade(tr.id, tr.stopLossPrice);
+      onUpdateData((prev) => ({
+        ...prev,
+        trades: prev.trades.map((item) =>
+          item.id === tr.id
+            ? { ...item, stopLossPrice: item.entryPrice, isBreakevenMoved: true }
+            : item
+        ),
+      }));
+      showSyncSnackbar(`SL moved to breakeven (${tr.pair})`, true);
+    } else {
+      const restoredSl = popOriginalSlForTrade(tr.id);
+      onUpdateData((prev) => ({
+        ...prev,
+        trades: prev.trades.map((item) =>
+          item.id === tr.id
+            ? {
+                ...item,
+                stopLossPrice:
+                  restoredSl !== null && restoredSl > 0 ? restoredSl : item.stopLossPrice,
+                isBreakevenMoved: false,
+              }
+            : item
+        ),
+      }));
+      showSyncSnackbar(
+        restoredSl !== null && restoredSl > 0
+          ? `Original SL restored (${formatPrice(restoredSl)})`
+          : `BEP reverted (${tr.pair})`,
+        true
+      );
+    }
   };
 
   if (selectedTrade) {
@@ -672,7 +753,7 @@ export function MarketTab({
           </div>
           <div className="text-[11px] text-zinc-500 mt-0.5 truncate">
             {syncFeedback ??
-              (runningTrades.length > 0 ? 'Hyperliquid / Binance Mark' : 'No open positions')}
+              (runningTrades.length > 0 ? 'Binance Mark' : 'No open positions')}
           </div>
         </div>
 
@@ -727,13 +808,13 @@ export function MarketTab({
       <div className="relative z-30 flex flex-wrap items-center gap-2">
         {/* Search Input */}
         <div className="relative flex-1 min-w-[170px] sm:flex-none sm:w-56 lg:w-64">
-          <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="h-3.5 w-3.5 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search"
-            className="w-full h-9 pl-9 pr-3 text-xs rounded-xl bg-[#1A1A20] border border-white/[0.12] text-[#F4F4F5] placeholder:text-zinc-500 hover:border-white/[0.18] focus:outline-none focus:border-white/25 transition-colors"
+            className="w-full h-9 pl-9 pr-3.5 text-xs rounded-full bg-[#1A1A20] border border-white/[0.12] text-[#F4F4F5] placeholder:text-zinc-500 hover:border-white/[0.18] focus:outline-none focus:border-white/25 transition-colors"
           />
         </div>
 
@@ -865,11 +946,11 @@ export function MarketTab({
           >
             <AnimatePresence mode="wait" initial={false}>
               <motion.span
-                key={compactCards ? 'expand-icon' : 'collapse-icon'}
-                initial={{ opacity: 0, scale: 0.8, rotate: 90 }}
-                animate={{ opacity: 1, scale: 1, rotate: compactCards ? 180 : 0 }}
-                exit={{ opacity: 0, scale: 0.8, rotate: 90 }}
-                transition={{ duration: 0.18, ease: 'easeOut' }}
+                key={compactCards ? 'compact' : 'expanded'}
+                initial={{ scale: 0.7, opacity: 0, rotate: -15 }}
+                animate={{ scale: 1, opacity: 1, rotate: 0 }}
+                exit={{ scale: 0.7, opacity: 0, rotate: 15 }}
+                transition={{ duration: 0.16, ease: obsidianEase }}
                 className="flex items-center justify-center"
               >
                 {compactCards ? (
@@ -899,7 +980,7 @@ export function MarketTab({
 
       {/* 3-Column Bento Trade Card Grid */}
       {filteredTrades.length === 0 ? (
-        <div className="rounded-3xl bg-[#121217] border border-white/[0.08] px-6 py-12">
+        <div className="rounded-3xl bg-[#0F0F13] border border-white/[0.06] px-6 py-12">
           <EmptyStateCandles
             title={
               marketType === 'FUTURE' ? 'No Future Trades Found' : 'No Spot Trades Found'
@@ -936,8 +1017,6 @@ export function MarketTab({
             const tags = parseTags(tr.tags);
             const cardFlash = cardFlashDirs[tr.id];
             const isSyncingThisTrade = Boolean(syncingTradeIds[tr.id]);
-            const waveDelay = idx < 12 ? idx * 0.014 : 0;
-            const isCompactHovered = compactCards && hoveredCompactId === tr.id;
             const pnlGlowClass =
               displayPnl > 0
                 ? 'bg-[linear-gradient(to_left,rgba(16,185,129,0.08),transparent)]'
@@ -948,35 +1027,15 @@ export function MarketTab({
             return (
               <motion.div
                 key={tr.id}
-                layout={idx < 15 ? 'position' : undefined}
-                layoutDependency={compactCards}
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={
-                  idx < 15
-                    ? {
-                        opacity: {
-                          duration: 0.2,
-                          ease: obsidianEase,
-                          delay: Math.min(idx * 0.02, 0.22),
-                        },
-                        y: {
-                          duration: 0.2,
-                          ease: obsidianEase,
-                          delay: Math.min(idx * 0.02, 0.22),
-                        },
-                        layout: { type: 'spring', stiffness: 420, damping: 34 },
-                      }
-                    : {
-                        duration: 0.2,
-                        ease: obsidianEase,
-                        delay: Math.min(idx * 0.02, 0.22),
-                      }
-                }
+                transition={{
+                  duration: 0.2,
+                  ease: obsidianEase,
+                  delay: Math.min(idx * 0.02, 0.22),
+                }}
                 role="button"
                 tabIndex={0}
-                onMouseEnter={() => handleCardMouseEnter(tr.id)}
-                onMouseLeave={() => handleCardMouseLeave(tr.id)}
                 onClick={() => onSelectTrade(tr.id)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -984,13 +1043,13 @@ export function MarketTab({
                     onSelectTrade(tr.id);
                   }
                 }}
-                className={`group relative overflow-hidden rounded-2xl bg-[#15151A] border ${
+                className={`group relative overflow-hidden rounded-2xl bg-[#0F0F13] border ${
                   tr.status === 'RUN'
                     ? 'run-card-breath border-white/65 hover:border-white/90 shadow-[0_0_0_1px_rgba(255,255,255,0.08)]'
-                    : 'border-white/[0.09] hover:border-white/[0.15]'
+                    : 'border-white/[0.06] hover:border-white/[0.14]'
                 } ${
                   compactCards ? 'p-3' : 'p-4'
-                } flex flex-col hover:bg-[#1A1A20] transition-all duration-200 ease-out motion-safe:hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.45)] cursor-pointer text-left`}
+                } flex flex-col hover:bg-[#15151B] transition-[padding,background-color,border-color] duration-200 ease-out motion-safe:hover:-translate-y-0.5 hover:shadow-[0_8px_24px_rgba(0,0,0,0.45)] cursor-pointer text-left`}
               >
                 {/* Subtle PnL Edge Glow on Hover */}
                 <div
@@ -1037,90 +1096,7 @@ export function MarketTab({
                       >
                         {tr.status}
                       </span>
-
-                      {compactCards && tr.status === 'RUN' && (
-                        <>
-                          <AnimatePresence initial={false}>
-                            {(isCompactHovered || isSyncingThisTrade) && (
-                              <motion.span
-                                key="compact-mtm-slide"
-                                initial={{ opacity: 0, width: 0, x: -6 }}
-                                animate={{ opacity: 1, width: 'auto', x: 0 }}
-                                exit={{ opacity: 0, width: 0, x: -6 }}
-                                transition={{ duration: 0.16, ease: 'easeOut' }}
-                                className="inline-flex overflow-hidden shrink-0"
-                              >
-                                <button
-                                  type="button"
-                                  disabled={isSyncingThisTrade}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void handleSyncSingleTradeMtm(tr);
-                                  }}
-                                  title="Sync live Mark-to-Market"
-                                  className="tap-press whitespace-nowrap inline-flex items-center gap-1 leading-tight px-1.5 py-0.5 rounded-md font-num text-[10px] font-semibold bg-[#22222A] text-zinc-200 hover:bg-[#2B2B35] hover:text-white disabled:opacity-60 border border-white/[0.10] cursor-pointer"
-                                >
-                                  {isSyncingThisTrade && (
-                                    <RefreshCw className="h-2.5 w-2.5 animate-spin" />
-                                  )}
-                                  MTM
-                                </button>
-                              </motion.span>
-                            )}
-                          </AnimatePresence>
-                          <button
-                            type="button"
-                            disabled={tr.isBreakevenMoved}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleQuickBep(tr);
-                            }}
-                            title={
-                              tr.isBreakevenMoved ? 'SL already at breakeven' : 'Move SL to Entry'
-                            }
-                            className={`tap-press inline-flex items-center leading-tight px-1.5 py-0.5 rounded-md font-num text-[10px] font-semibold transition-colors ${
-                              tr.isBreakevenMoved
-                                ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 cursor-default'
-                                : 'bg-[#22222A] text-zinc-200 hover:bg-emerald-500/20 hover:text-emerald-300 border border-white/[0.10] cursor-pointer'
-                            }`}
-                          >
-                            <AnimatePresence initial={false} mode="wait">
-                              {tr.isBreakevenMoved ? (
-                                <motion.span
-                                  key="bep-checked-compact"
-                                  initial={{ scale: 0.75, opacity: 0 }}
-                                  animate={{ scale: 1, opacity: 1 }}
-                                  transition={{ type: 'spring', stiffness: 520, damping: 26 }}
-                                  className="inline-flex items-center"
-                                >
-                                  BEP ✓
-                                </motion.span>
-                              ) : (
-                                <span key="bep-idle-compact">BEP</span>
-                              )}
-                            </AnimatePresence>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setPendingDetailAction('CLOSE');
-                              onSelectTrade(tr.id);
-                            }}
-                            title="Quick Close trade"
-                            className="tap-press inline-flex items-center leading-tight px-1.5 py-0.5 rounded-md border border-transparent font-num text-[10px] font-bold bg-[#F4F4F5] text-[#09090B] hover:bg-white cursor-pointer"
-                          >
-                            Close
-                          </button>
-                        </>
-                      )}
                     </div>
-
-                    {compactCards && (
-                      <div className="text-[11px] font-num text-zinc-500 pt-0.5">
-                        {formatDateTime(tr.openTimeMillis)}
-                      </div>
-                    )}
                   </div>
 
                   <div className="text-right shrink-0">
@@ -1151,211 +1127,193 @@ export function MarketTab({
                   </div>
                 </div>
 
-                {/* Hover Peek Strip in Compact Mode */}
-                <AnimatePresence initial={false}>
-                  {isCompactHovered && (
-                    <motion.div
-                      key="compact-hover-peek"
-                      initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={{ opacity: 0, height: 0 }}
-                      transition={{ duration: 0.16, ease: 'easeOut' }}
-                      className="relative z-10 overflow-hidden"
-                    >
-                      <div className="pt-2 mt-2 border-t border-white/[0.06] flex items-center gap-1.5 text-[11px] text-zinc-400 truncate">
-                        <span className="font-num text-zinc-300 shrink-0">
-                          {formatPrice(tr.entryPrice)} →{' '}
-                          {tr.status === 'RUN'
-                            ? latestMtm
-                              ? formatPrice(latestMtm.markPrice)
-                              : 'Open'
-                            : formatPrice(tr.exitPrice)}
-                        </span>
-                        <span className="text-zinc-700 shrink-0">·</span>
-                        <span className="truncate">{tr.strategy || 'No Strategy'}</span>
-                        <span className="text-zinc-700 shrink-0">·</span>
-                        <span
-                          className={`shrink-0 ${
-                            tr.ruleCheck === 'FULL'
-                              ? 'text-emerald-400/90'
-                              : tr.ruleCheck === 'PARTIAL'
-                              ? 'text-amber-400/90'
-                              : 'text-rose-400/90'
-                          }`}
-                        >
-                          {formatRuleCheckLabel(tr.ruleCheck)}
-                        </span>
-                      </div>
-                    </motion.div>
-                  )}
-                </AnimatePresence>
-
+                {/* Tier 2: Expandable Middle Details Section */}
                 <AnimatePresence initial={false}>
                   {!compactCards && (
                     <motion.div
                       key="card-expanded-body"
                       initial={{ opacity: 0, height: 0 }}
-                      animate={{ opacity: 1, height: 'auto' }}
-                      exit={{ opacity: 0, height: 0 }}
-                      transition={{ duration: 0.18, delay: waveDelay, ease: 'easeOut' }}
-                      className="relative z-10 overflow-hidden flex-1 flex flex-col justify-between"
+                      animate={{
+                        opacity: 1,
+                        height: 'auto',
+                        transition: { duration: 0.22, ease: [0.4, 0, 0.2, 1] },
+                      }}
+                      exit={{
+                        opacity: 0,
+                        height: 0,
+                        transition: { duration: 0.22, ease: [0.4, 0, 0.2, 1] },
+                      }}
+                      className="relative z-10 overflow-hidden"
                     >
-                      <div className="pt-3 flex-1 flex flex-col justify-between gap-3">
-                        {/* Tier 2: Metrics & Meta */}
-                        <div className="space-y-2">
-                      {/* Compact key prices */}
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-num text-xs text-zinc-400">
-                        <span>
-                          Entry <span className="text-zinc-200">{formatPrice(tr.entryPrice)}</span>
-                        </span>
-                        <span className="text-zinc-700">·</span>
-                        {tr.status === 'RUN' ? (
-                          <>
-                            {latestMtm && (
-                              <>
-                                <span>
-                                  Mark{' '}
-                                  <span className="text-zinc-200">
-                                    {formatPrice(latestMtm.markPrice)}
+                      <div className="pt-3 space-y-2">
+                        {/* Compact key prices */}
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-num text-xs text-zinc-400">
+                          <span>
+                            Entry <span className="text-zinc-200">{formatPrice(tr.entryPrice)}</span>
+                          </span>
+                          <span className="text-zinc-700">·</span>
+                          {tr.status === 'RUN' ? (
+                            <>
+                              {latestMtm && (
+                                <>
+                                  <span>
+                                    Mark{' '}
+                                    <span className="text-zinc-200">
+                                      {formatPrice(latestMtm.markPrice)}
+                                    </span>
                                   </span>
-                                </span>
-                                {tr.takeProfitPrice !== null && (
-                                  <span className="text-zinc-700">·</span>
-                                )}
-                              </>
-                            )}
-                            {tr.takeProfitPrice !== null && (
-                              <span>
-                                TP{' '}
-                                <span className="text-zinc-200">
-                                  {formatPrice(tr.takeProfitPrice)}
-                                </span>
-                              </span>
-                            )}
-                          </>
-                        ) : (
-                          <>
-                            <span>
-                              Exit{' '}
-                              <span className="text-zinc-200">{formatPrice(tr.exitPrice)}</span>
-                            </span>
-                            {tr.takeProfitPrice !== null && (
-                              <>
-                                <span className="text-zinc-700">·</span>
+                                  {tr.takeProfitPrice !== null && (
+                                    <span className="text-zinc-700">·</span>
+                                  )}
+                                </>
+                              )}
+                              {tr.takeProfitPrice !== null && (
                                 <span>
                                   TP{' '}
                                   <span className="text-zinc-200">
                                     {formatPrice(tr.takeProfitPrice)}
                                   </span>
                                 </span>
-                              </>
-                            )}
-                          </>
-                        )}
-                      </div>
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <span>
+                                Exit{' '}
+                                <span className="text-zinc-200">{formatPrice(tr.exitPrice)}</span>
+                              </span>
+                              {tr.takeProfitPrice !== null && (
+                                <>
+                                  <span className="text-zinc-700">·</span>
+                                  <span>
+                                    TP{' '}
+                                    <span className="text-zinc-200">
+                                      {formatPrice(tr.takeProfitPrice)}
+                                    </span>
+                                  </span>
+                                </>
+                              )}
+                            </>
+                          )}
+                        </div>
 
-                      {/* Strategy · Rule Check · Tag Pills */}
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="text-zinc-300 font-medium">
-                          {tr.strategy || 'No Strategy'}
-                        </span>
-                        <span className="text-zinc-700">·</span>
-                        <span
-                          className={
-                            tr.ruleCheck === 'FULL'
-                              ? 'text-emerald-400'
-                              : tr.ruleCheck === 'PARTIAL'
-                              ? 'text-amber-400'
-                              : 'text-rose-400'
-                          }
-                        >
-                          {formatRuleCheckLabel(tr.ruleCheck)}
-                        </span>
-                        {tags.map((tg) => (
-                          <span
-                            key={tg}
-                            className="px-2 py-0.5 rounded-md bg-[#22222A] text-[10px] font-medium text-zinc-400"
-                          >
-                            #{tg}
+                        {/* Strategy · Rule Check · Tag Pills */}
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                          <span className="text-zinc-300 font-medium">
+                            {tr.strategy || 'No Strategy'}
                           </span>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Tier 3: Footer (Timestamp + Quick Action Bar for RUN trades) */}
-                    <div className="pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
-                      <span className="font-num text-[11px] text-zinc-500 shrink-0">
-                        {formatDateTime(tr.openTimeMillis)}
-                      </span>
-
-                      {tr.status === 'RUN' && (
-                        <div
-                          className="flex items-center gap-1.5"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            disabled={isSyncingThisTrade}
-                            onClick={() => void handleSyncSingleTradeMtm(tr)}
-                            title="Sync live Mark-to-Market"
-                            className="tap-press inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#22222A] text-[11px] font-medium text-zinc-200 hover:bg-[#2B2B35] hover:text-white disabled:opacity-60 cursor-pointer"
-                          >
-                            {isSyncingThisTrade && (
-                              <RefreshCw className="h-2.5 w-2.5 animate-spin" />
-                            )}
-                            MTM
-                          </button>
-                          <button
-                            type="button"
-                            disabled={tr.isBreakevenMoved}
-                            onClick={() => handleQuickBep(tr)}
-                            className={`tap-press px-2 py-1 rounded-lg text-[11px] font-medium transition-colors ${
-                              tr.isBreakevenMoved
-                                ? 'bg-emerald-500/12 text-emerald-400/80 cursor-default'
-                                : 'bg-[#22222A] text-zinc-200 hover:bg-[#2B2B35] hover:text-white cursor-pointer'
-                            }`}
-                            title={
-                              tr.isBreakevenMoved ? 'SL already at breakeven' : 'Move SL to Entry'
+                          <span className="text-zinc-700">·</span>
+                          <span
+                            className={
+                              tr.ruleCheck === 'FULL'
+                                ? 'text-emerald-400'
+                                : tr.ruleCheck === 'PARTIAL'
+                                ? 'text-amber-400'
+                                : 'text-rose-400'
                             }
                           >
-                            <AnimatePresence initial={false} mode="wait">
-                              {tr.isBreakevenMoved ? (
-                                <motion.span
-                                  key="bep-checked-normal"
-                                  initial={{ scale: 0.75, opacity: 0 }}
-                                  animate={{ scale: 1, opacity: 1 }}
-                                  transition={{ type: 'spring', stiffness: 520, damping: 26 }}
-                                  className="inline-flex items-center"
-                                >
-                                  BEP ✓
-                                </motion.span>
-                              ) : (
-                                <span key="bep-idle-normal">BEP</span>
-                              )}
-                            </AnimatePresence>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPendingDetailAction('CLOSE');
-                              onSelectTrade(tr.id);
-                            }}
-                            className="tap-press px-2 py-1 rounded-lg bg-[#F4F4F5] text-[#09090B] text-[11px] font-semibold hover:bg-white cursor-pointer"
-                          >
-                            Close
-                          </button>
+                            {formatRuleCheckLabel(tr.ruleCheck)}
+                          </span>
+                          {tags.map((tg) => (
+                            <span
+                              key={tg}
+                              className="px-2 py-0.5 rounded-md bg-[#22222A] text-[10px] font-medium text-zinc-400"
+                            >
+                              #{tg}
+                            </span>
+                          ))}
                         </div>
-                      )}
-                    </div>
                       </div>
                     </motion.div>
                   )}
                 </AnimatePresence>
+
+                {/* Tier 3: Footer (Always visible: Timestamp + Quick Action Bar for RUN trades) */}
+                <div className="relative z-10 mt-2.5 pt-2.5 border-t border-white/[0.06] flex items-center justify-between gap-2">
+                  <span className="font-num text-[10px] text-zinc-500 leading-none shrink-0">
+                    {formatDateTime(tr.openTimeMillis)}
+                  </span>
+
+                  {tr.status === 'RUN' && (
+                    <div
+                      className="flex items-center gap-1.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        disabled={isSyncingThisTrade}
+                        onClick={() => void handleSyncSingleTradeMtm(tr)}
+                        title="Sync live Mark-to-Market"
+                        className="tap-press inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#22222A] text-[11px] font-medium text-zinc-200 hover:bg-[#2B2B35] hover:text-white disabled:opacity-60 cursor-pointer"
+                      >
+                        {isSyncingThisTrade && (
+                          <RefreshCw className="h-2.5 w-2.5 animate-spin" />
+                        )}
+                        MTM
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleQuickBep(tr)}
+                        className={`tap-press px-2 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                          tr.isBreakevenMoved
+                            ? 'bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25'
+                            : 'bg-[#22222A] text-zinc-200 hover:bg-[#2B2B35] hover:text-white'
+                        }`}
+                        title={
+                          tr.isBreakevenMoved ? 'Restore original SL' : 'Move SL to Entry'
+                        }
+                      >
+                        <AnimatePresence initial={false} mode="wait">
+                          {tr.isBreakevenMoved ? (
+                            <motion.span
+                              key="bep-checked-normal"
+                              initial={{ scale: 0.75, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              transition={{ type: 'spring', stiffness: 520, damping: 26 }}
+                              className="inline-flex items-center"
+                            >
+                              BEP ✓
+                            </motion.span>
+                          ) : (
+                            <span key="bep-idle-normal">BEP</span>
+                          )}
+                        </AnimatePresence>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPendingDetailAction('CLOSE');
+                          onSelectTrade(tr.id);
+                        }}
+                        className="tap-press px-2 py-1 rounded-lg bg-[#F4F4F5] text-[#09090B] text-[11px] font-semibold hover:bg-white cursor-pointer"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  )}
+                </div>
               </motion.div>
             );
           })}
         </div>
       )}
+
+      <ManualMtmModal
+        trade={manualMtmQueue[0] ?? null}
+        partialExits={data.partialExits}
+        displayCurrency={data.settings.displayCurrency}
+        privacyMode={privacyMode}
+        queuePosition={
+          manualMtmTotal > 1
+            ? {
+                current: Math.max(1, manualMtmTotal - manualMtmQueue.length + 1),
+                total: manualMtmTotal,
+              }
+            : null
+        }
+        onCancel={handleCancelManualMtm}
+        onSave={handleSaveManualMtm}
+      />
 
       {/* Live MTM / Quick Action Snackbar */}
       {syncSnackbar && (

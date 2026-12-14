@@ -178,11 +178,11 @@ function UnifiedChecklistCard({
 
         {/* Row 2: Compact Future | Spot Toggle (left) + Edit / Reset / + Add (right) */}
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="inline-grid grid-cols-2 shrink-0 rounded-lg bg-[#22222A] border border-white/[0.08] p-0.5">
+          <div className="inline-grid grid-cols-2 shrink-0 rounded-full bg-[#22222A] border border-white/[0.08] p-0.5">
             <button
               type="button"
               onClick={() => handleSwitchMarket('FUTURE')}
-              className={`relative px-3 py-1 rounded-md text-xs font-semibold text-center transition-colors cursor-pointer ${
+              className={`relative px-3 py-1 rounded-full text-xs font-semibold text-center transition-colors cursor-pointer ${
                 marketType === 'FUTURE'
                   ? 'text-[#09090B]'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -193,7 +193,7 @@ function UnifiedChecklistCard({
                   layoutId="rules-market-pill"
                   layoutDependency={marketType}
                   transition={obsidianSpring}
-                  className="absolute inset-0 z-0 pointer-events-none rounded-md bg-[#F4F4F5]"
+                  className="absolute inset-0 z-0 pointer-events-none rounded-full bg-[#F4F4F5]"
                 />
               )}
               <span className="relative z-10">{t(lang, 'future')}</span>
@@ -201,7 +201,7 @@ function UnifiedChecklistCard({
             <button
               type="button"
               onClick={() => handleSwitchMarket('SPOT')}
-              className={`relative px-3 py-1 rounded-md text-xs font-semibold text-center transition-colors cursor-pointer ${
+              className={`relative px-3 py-1 rounded-full text-xs font-semibold text-center transition-colors cursor-pointer ${
                 marketType === 'SPOT'
                   ? 'text-[#09090B]'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -212,7 +212,7 @@ function UnifiedChecklistCard({
                   layoutId="rules-market-pill"
                   layoutDependency={marketType}
                   transition={obsidianSpring}
-                  className="absolute inset-0 z-0 pointer-events-none rounded-md bg-[#F4F4F5]"
+                  className="absolute inset-0 z-0 pointer-events-none rounded-full bg-[#F4F4F5]"
                 />
               )}
               <span className="relative z-10">{t(lang, 'spot')}</span>
@@ -1147,23 +1147,12 @@ export function RulesTab({
 
         {/* Live Consecutive-Loss Cool-Down Timer */}
         {riskStatus.cooldownRemainingMs > 0 && (
-          <div className="w-fit max-w-full inline-flex items-center gap-4 rounded-full bg-amber-500/[0.05] border border-white/[0.06] px-4 py-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-500/15 text-amber-400">
-                <Clock className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-xs font-semibold text-amber-300">
-                  Loss Cool-Down Active ({riskStatus.consecutiveLosses} consecutive losses)
-                </div>
-                <div className="text-[11px] text-zinc-400">
-                  Mandatory pause before next entry to prevent tilt trading.
-                </div>
-              </div>
-            </div>
-            <div className="text-amber-400 font-mono font-bold text-xs tabular-nums shrink-0">
+          <div className="w-fit inline-flex items-center gap-2.5 rounded-full bg-amber-500/[0.08] border border-white/[0.06] px-3 py-1 text-xs">
+            <Clock className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+            <span className="font-medium text-amber-300 whitespace-nowrap">Cool-Down Active</span>
+            <span className="text-xs font-mono font-bold text-amber-400 tabular-nums whitespace-nowrap">
               {formatCountdown(riskStatus.cooldownRemainingMs)}
-            </div>
+            </span>
           </div>
         )}
 

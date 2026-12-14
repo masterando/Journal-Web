@@ -17,7 +17,7 @@ import {
   parseTags,
   TradingSessionName,
 } from '../utils/calculations';
-import { formatMoney, formatPercent, formatR, formatShortDate } from '../utils/format';
+import { formatMoney, formatPercent, formatR } from '../utils/format';
 import { formatRuleCheckLabel, t } from '../utils/i18n';
 import { AiCoachModal } from './AiCoachModal';
 import { EmptyStateCandles } from './EmptyStateCandles';
@@ -95,6 +95,10 @@ function buildSmoothCurvePath(pts: { x: number; y: number }[]): string {
   }
   return d;
 }
+
+const isWinTrade = (t: Trade) => t.status === 'TP' || (t.status === 'CLOSE' && t.pnlDollar > 0);
+const isLossTrade = (t: Trade) => t.status === 'SL' || (t.status === 'CLOSE' && t.pnlDollar < 0);
+const isBepTrade = (t: Trade) => t.status === 'BEP' || (t.status === 'CLOSE' && t.pnlDollar === 0);
 
 export function RecapTab({ data, privacyMode }: RecapTabProps) {
   const lang = data.settings.appLanguage;
@@ -201,9 +205,9 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
     const baseCapital = Math.max(1, startingBalance + netCapital);
     const netReturnPct = (totalGainLoss / baseCapital) * 100;
 
-    const wins = closedTrades.filter((t) => t.pnlDollar > 0);
-    const losses = closedTrades.filter((t) => t.pnlDollar < 0);
-    const beps = closedTrades.filter((t) => t.pnlDollar === 0 || t.status === 'BEP');
+    const wins = closedTrades.filter(isWinTrade);
+    const losses = closedTrades.filter(isLossTrade);
+    const beps = closedTrades.filter(isBepTrade);
     const winCount = wins.length;
     const lossCount = losses.length;
     const decidedCount = winCount + lossCount;
@@ -223,10 +227,12 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
     const shorts = closedTrades.filter((t) => t.side === 'SHORT');
     const longPnl = longs.reduce((s, t) => s + t.pnlDollar, 0);
     const shortPnl = shorts.reduce((s, t) => s + t.pnlDollar, 0);
-    const longWr =
-      longs.length > 0 ? (longs.filter((t) => t.pnlDollar > 0).length / longs.length) * 100 : 0;
-    const shortWr =
-      shorts.length > 0 ? (shorts.filter((t) => t.pnlDollar > 0).length / shorts.length) * 100 : 0;
+    const longWins = longs.filter(isWinTrade).length;
+    const longLosses = longs.filter(isLossTrade).length;
+    const longWr = longWins + longLosses > 0 ? (longWins / (longWins + longLosses)) * 100 : 0;
+    const shortWins = shorts.filter(isWinTrade).length;
+    const shortLosses = shorts.filter(isLossTrade).length;
+    const shortWr = shortWins + shortLosses > 0 ? (shortWins / (shortWins + shortLosses)) * 100 : 0;
 
     const totalR = closedTrades.reduce((s, t) => s + t.pnlRMultiple, 0);
     const avgR = closedTrades.length > 0 ? totalR / closedTrades.length : 0;
@@ -292,11 +298,11 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
     let worstStreak = 0;
     let curLossStreak = 0;
     for (const tr of closedTrades) {
-      if (tr.pnlDollar > 0) {
+      if (isWinTrade(tr)) {
         curWinStreak += 1;
         curLossStreak = 0;
         if (curWinStreak > bestStreak) bestStreak = curWinStreak;
-      } else if (tr.pnlDollar < 0) {
+      } else if (isLossTrade(tr)) {
         curLossStreak += 1;
         curWinStreak = 0;
         if (curLossStreak > worstStreak) worstStreak = curLossStreak;
@@ -759,11 +765,11 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
     });
 
     const w = 640;
-    const h = 260;
+    const h = 420;
     const padLeft = 54;
     const padRight = 16;
-    const padTop = 20;
-    const padBottom = 26;
+    const padTop = 14;
+    const padBottom = 24;
     const plotW = w - padLeft - padRight;
     const plotH = h - padTop - padBottom;
 
@@ -874,11 +880,11 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
   const drawdownSvg = useMemo(() => {
     const pts = drawdownData.points;
     const w = 640;
-    const h = 260;
+    const h = 420;
     const padLeft = 46;
     const padRight = 16;
-    const padTop = 20;
-    const padBottom = 26;
+    const padTop = 14;
+    const padBottom = 24;
     const domainMin = Math.min(-1, drawdownData.maxDrawdownPercent * 1.2);
     const domainSpan = Math.max(1, 0 - domainMin);
     const plotW = w - padLeft - padRight;
@@ -1223,7 +1229,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Left (7 cols): Account Balance Curve / Drawdown Underwater Chart */}
             <motion.div
               {...bentoMotion(0.14)}
-              className="lg:col-span-7 rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col gap-2.5 lg:h-full"
+              className="lg:col-span-7 rounded-3xl bg-[#0F0F13] border border-white/[0.06] p-4 flex flex-col gap-2.5 lg:h-full"
             >
               <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
                 <div className="flex items-center gap-2.5">
@@ -1332,21 +1338,20 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                 })()}
               </div>
 
-              <div className="relative flex-1 flex items-center rounded-2xl bg-transparent border-0 p-2 min-h-[260px] lg:min-h-[380px] overflow-x-auto obsidian-scroll">
+              <div className="relative flex-1 flex flex-col justify-between rounded-2xl bg-transparent border-0 pt-2 min-h-[380px]">
                 {closedTrades.length === 0 ? (
-                  <div className="w-full flex items-center justify-center py-8">
+                  <div className="w-full flex-1 flex items-center justify-center py-8">
                     <EmptyStateCandles
                       title="No Closed Trades Found"
                       subtitle="Try clearing filters or closing a trade to plot your curve."
                     />
                   </div>
                 ) : curveMode === 'RETURN_PCT' ? (
-                  <>
-                    <svg
-                      viewBox={`0 0 ${returnPctSvg.w} ${returnPctSvg.h}`}
-                      className="w-full h-56 lg:h-full lg:min-h-[340px] overflow-visible"
-                      onMouseLeave={() => setHoverPointIdx(null)}
-                    >
+                  <svg
+                    viewBox={`0 0 ${returnPctSvg.w} ${returnPctSvg.h}`}
+                    className="w-full h-full flex-1 min-h-[360px] overflow-visible"
+                    onMouseLeave={() => setHoverPointIdx(null)}
+                  >
                       <defs>
                         <linearGradient
                           id="returnPosGrad"
@@ -1544,7 +1549,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                                   cy={pt.y}
                                   r={4.5}
                                   fill="#FFFFFF"
-                                  stroke="#141419"
+                                  stroke="#0F0F13"
                                   strokeWidth="2"
                                 />
                               </>
@@ -1563,68 +1568,12 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         ));
                       })()}
                     </svg>
-
-                    {/* Clean Floating Hover Tooltip for Cumulative Return % Chart */}
-                    {hoverPointIdx !== null && returnPctSvg.coords[hoverPointIdx] && (() => {
-                      const pt = returnPctSvg.coords[hoverPointIdx];
-                      const leftPct = Math.min(80, Math.max(20, (pt.x / returnPctSvg.w) * 100));
-                      return (
-                        <div
-                          className="pointer-events-none absolute bottom-3 z-10 -translate-x-1/2 rounded-xl bg-[#1A1A20]/95 border border-white/[0.12] shadow-xl px-3 py-2 backdrop-blur-md min-w-[172px]"
-                          style={{ left: `${leftPct}%` }}
-                        >
-                          <div className="flex items-center justify-between gap-3 text-[11px] text-zinc-400">
-                            <span className="inline-flex items-center gap-1.5 min-w-0">
-                              {pt.tradeNumber !== undefined && (
-                                <TradeNumberBadge number={pt.tradeNumber} size="xs" />
-                              )}
-                              <span className="truncate max-w-[96px]">
-                                {pt.tradeNumber !== undefined ? <PairLabel pair={pt.label} /> : pt.label}
-                              </span>
-                            </span>
-                            <span className="font-num shrink-0">{formatShortDate(pt.time)}</span>
-                          </div>
-                          <div className="mt-1.5 space-y-0.5 font-num text-xs">
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="text-zinc-500">Cumulative</span>
-                              <span
-                                className={`font-semibold ${
-                                  pt.cumulativeReturnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                                }`}
-                              >
-                                {pt.cumulativeReturnPct > 0 ? '+' : ''}
-                                {pt.cumulativeReturnPct.toFixed(2)}%
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="text-zinc-500">Change</span>
-                              <span
-                                className={`font-semibold ${
-                                  pt.stepChangePct >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                                }`}
-                              >
-                                {pt.stepChangePct > 0 ? '+' : ''}
-                                {pt.stepChangePct.toFixed(2)}%
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="text-zinc-500">Capital</span>
-                              <span className="font-semibold text-[#F4F4F5]">
-                                {formatMoney(pt.balance, currency, privacyMode)}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </>
                 ) : (
-                  <>
-                    <svg
-                      viewBox={`0 0 ${drawdownSvg.w} ${drawdownSvg.h}`}
-                      className="w-full h-56 lg:h-full lg:min-h-[340px] overflow-visible"
-                      onMouseLeave={() => setHoverPointIdx(null)}
-                    >
+                  <svg
+                    viewBox={`0 0 ${drawdownSvg.w} ${drawdownSvg.h}`}
+                    className="w-full h-full flex-1 min-h-[360px] overflow-visible"
+                    onMouseLeave={() => setHoverPointIdx(null)}
+                  >
                       <defs>
                         <linearGradient
                           id="drawdownGrad"
@@ -1760,7 +1709,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                                   cy={pt.y}
                                   r={4.5}
                                   fill="#FFFFFF"
-                                  stroke="#141419"
+                                  stroke="#0F0F13"
                                   strokeWidth="2"
                                 />
                               </>
@@ -1779,47 +1728,6 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         ));
                       })()}
                     </svg>
-
-                    {/* Clean hover tooltip for Drawdown Underwater Chart */}
-                    {hoverPointIdx !== null && drawdownSvg.coords[hoverPointIdx] && (() => {
-                      const pt = drawdownSvg.coords[hoverPointIdx];
-                      const leftPct = Math.min(82, Math.max(18, (pt.x / drawdownSvg.w) * 100));
-                      return (
-                        <div
-                          className="pointer-events-none absolute bottom-3 z-10 -translate-x-1/2 rounded-xl bg-[#1A1A20]/95 border border-white/[0.12] shadow-xl px-3 py-2 backdrop-blur-md min-w-[152px]"
-                          style={{ left: `${leftPct}%` }}
-                        >
-                          <div className="flex items-center justify-between gap-3 text-[11px] text-zinc-400">
-                            <span className="inline-flex items-center gap-1.5 min-w-0">
-                              {pt.tradeNumber !== undefined && (
-                                <TradeNumberBadge number={pt.tradeNumber} size="xs" />
-                              )}
-                              <span className="truncate max-w-[96px]">
-                                {pt.tradeNumber !== undefined ? <PairLabel pair={pt.label} /> : pt.label}
-                              </span>
-                            </span>
-                            <span className="font-num shrink-0">{formatShortDate(pt.time)}</span>
-                          </div>
-                          <div className="mt-1.5 space-y-0.5 font-num text-xs">
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="text-zinc-500">Drawdown (%)</span>
-                              <span className="font-semibold text-[#F43F5E]">
-                                {pt.drawdownPercent.toFixed(2)}%
-                              </span>
-                            </div>
-                            <div className="flex items-center justify-between gap-3">
-                              <span className="text-zinc-500">Drawdown ($)</span>
-                              <span className="font-semibold text-[#F43F5E]">
-                                {formatMoney(pt.drawdownDollar, currency, privacyMode, {
-                                  signed: true,
-                                })}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </>
                 )}
               </div>
             </motion.div>
@@ -1827,14 +1735,14 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Right (5 cols): Symmetrical Unified Statistics */}
             <motion.div
               {...bentoMotion(0.18)}
-              className="lg:col-span-5 bg-[#141419] rounded-2xl border border-white/[0.06] p-4 flex flex-col lg:h-full"
+              className="lg:col-span-5 bg-[#0F0F13] rounded-2xl border border-white/[0.06] p-4 flex flex-col lg:h-full"
             >
               <h3 className="text-xs font-mono tracking-[0.14em] text-zinc-200 uppercase mb-3">
                 STATISTICS
               </h3>
 
               {/* Upper Unified Box */}
-              <div className="bg-white/[0.02] rounded-2xl border border-white/[0.06] divide-y divide-white/[0.06] overflow-hidden">
+              <div className="bg-[#0F0F13] rounded-2xl border border-white/[0.06] divide-y divide-white/[0.06] overflow-hidden">
                 {/* Row 1: Outcome Bar */}
                 <div className="p-3.5 space-y-2.5">
                   <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden flex">
@@ -1985,7 +1893,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
               </div>
 
               {/* Lower Unified 2x4 Grid */}
-              <div className="mt-3 bg-white/[0.02] rounded-2xl border border-white/[0.06] grid grid-cols-2 [&>*:nth-child(even)]:border-l [&>*:nth-child(n+3)]:border-t [&>*]:border-white/[0.06] overflow-hidden">
+              <div className="mt-3 bg-[#0F0F13] rounded-2xl border border-white/[0.06] grid grid-cols-2 [&>*:nth-child(even)]:border-l [&>*:nth-child(n+3)]:border-t [&>*]:border-white/[0.06] overflow-hidden">
                 {/* Row 1 Col 1: LONG */}
                 <div className="p-3.5 min-w-0">
                   <div className="flex items-center justify-between gap-2">
@@ -2102,7 +2010,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Left (7 cols): Gain vs. Loss (Monthly) / R-Multiple Distribution / MFE */}
             <motion.div
               {...bentoMotion(0.0)}
-              className="lg:col-span-7 rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col gap-3"
+              className="lg:col-span-7 rounded-3xl bg-[#0F0F13] border border-white/[0.06] p-4 flex flex-col gap-3"
             >
               <div className="flex items-center justify-between gap-2 flex-wrap shrink-0">
                 <div className="flex items-center gap-2.5">
@@ -2110,7 +2018,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                     {t(lang, 'gainVsLossMonthly')}
                   </h3>
                   <div
-                    className="inline-flex items-center rounded-lg bg-[#22222A] p-0.5 border border-white/[0.08]"
+                    className="inline-flex items-center rounded-full bg-[#22222A] p-0.5 border border-white/[0.08]"
                     role="tablist"
                     aria-label="Analytics chart mode"
                   >
@@ -2123,7 +2031,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         setHoverRBucketIdx(null);
                         setHoverMfeIdx(null);
                       }}
-                      className={`relative px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`relative px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                         analyticsChartMode === 'MONTHLY'
                           ? 'text-[#09090B]'
                           : 'text-zinc-400 hover:text-zinc-200'
@@ -2134,7 +2042,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                           layoutId="recap-analytics-pill"
                           layoutDependency={analyticsChartMode}
                           transition={obsidianSpring}
-                          className="absolute inset-0 rounded-md bg-[#F4F4F5]"
+                          className="absolute inset-0 rounded-full bg-[#F4F4F5]"
                         />
                       )}
                       <span className="relative z-10">Monthly</span>
@@ -2147,7 +2055,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         setAnalyticsChartMode('R_DIST');
                         setHoverMfeIdx(null);
                       }}
-                      className={`relative px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`relative px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                         analyticsChartMode === 'R_DIST'
                           ? 'text-[#09090B]'
                           : 'text-zinc-400 hover:text-zinc-200'
@@ -2158,7 +2066,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                           layoutId="recap-analytics-pill"
                           layoutDependency={analyticsChartMode}
                           transition={obsidianSpring}
-                          className="absolute inset-0 rounded-md bg-[#F4F4F5]"
+                          className="absolute inset-0 rounded-full bg-[#F4F4F5]"
                         />
                       )}
                       <span className="relative z-10">R-Dist</span>
@@ -2171,7 +2079,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                         setAnalyticsChartMode('MFE');
                         setHoverRBucketIdx(null);
                       }}
-                      className={`relative px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      className={`relative px-2.5 py-0.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
                         analyticsChartMode === 'MFE'
                           ? 'text-[#09090B]'
                           : 'text-zinc-400 hover:text-zinc-200'
@@ -2182,7 +2090,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                           layoutId="recap-analytics-pill"
                           layoutDependency={analyticsChartMode}
                           transition={obsidianSpring}
-                          className="absolute inset-0 rounded-md bg-[#F4F4F5]"
+                          className="absolute inset-0 rounded-full bg-[#F4F4F5]"
                         />
                       )}
                       <span className="relative z-10">MFE</span>
@@ -2761,7 +2669,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Right (5 cols): Interactive Pair Breakdown Donut */}
             <motion.div
               {...bentoMotion(0.05)}
-              className="lg:col-span-5 rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col gap-3"
+              className="lg:col-span-5 rounded-3xl bg-[#0F0F13] border border-white/[0.06] p-4 flex flex-col gap-3"
             >
               <div className="flex items-center justify-between shrink-0">
                 <h3 className="text-sm font-semibold text-[#F4F4F5]">{t(lang, 'pairBreakdown')}</h3>
@@ -2913,7 +2821,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Col 1: Strategy Breakdown */}
             <motion.div
               {...bentoMotion(0.09)}
-              className="rounded-3xl bg-[#141419] border border-white/[0.08] p-4 space-y-2.5 flex flex-col h-fit"
+              className="rounded-3xl bg-[#0F0F13] border border-white/[0.06] p-4 space-y-2.5 flex flex-col h-fit"
             >
               <h3 className="text-sm font-semibold text-[#F4F4F5]">
                 {t(lang, 'strategyBreakdown')}
@@ -2980,7 +2888,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Col 2: Custom Tag Breakdown */}
             <motion.div
               {...bentoMotion(0.13)}
-              className="rounded-3xl bg-[#141419] border border-white/[0.08] p-4 space-y-2.5 flex flex-col h-fit"
+              className="rounded-3xl bg-[#0F0F13] border border-white/[0.06] p-4 space-y-2.5 flex flex-col h-fit"
             >
               <h3 className="text-sm font-semibold text-[#F4F4F5]">
                 {t(lang, 'customTagBreakdown')}
@@ -3047,7 +2955,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Col 3: Trading Session / Day of Week Performance */}
             <motion.div
               {...bentoMotion(0.17)}
-              className="rounded-3xl bg-[#141419] border border-white/[0.08] p-4 space-y-2.5 flex flex-col h-fit"
+              className="rounded-3xl bg-[#0F0F13] border border-white/[0.06] p-4 space-y-2.5 flex flex-col h-fit"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-baseline gap-2 min-w-0">
@@ -3260,7 +3168,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
           <div className="lg:col-span-5 flex flex-col gap-4">
             <motion.div
               {...bentoMotion(0.0)}
-              className="rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col gap-3 h-fit"
+              className="rounded-3xl bg-[#0F0F13] border border-white/[0.06] p-4 flex flex-col gap-3 h-fit"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-[#F4F4F5]">
@@ -3446,7 +3354,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
             {/* Execution Grade vs. PnL Bento Card */}
             <motion.div
               {...bentoMotion(0.07)}
-              className="rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col gap-3 h-fit"
+              className="rounded-3xl bg-[#0F0F13] border border-white/[0.06] p-4 flex flex-col gap-3 h-fit"
             >
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-[#F4F4F5]">
@@ -3538,7 +3446,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
           {/* Right (7 cols): Monthly PnL Calendar (expands cleanly down to bottom margin) */}
           <motion.div
             {...bentoMotion(0.04)}
-            className="lg:col-span-7 rounded-3xl bg-[#141419] border border-white/[0.08] p-4 flex flex-col gap-3 lg:h-full lg:self-stretch"
+            className="lg:col-span-7 rounded-3xl bg-[#0F0F13] border border-white/[0.06] p-4 flex flex-col gap-3 lg:h-full lg:self-stretch"
           >
             <div className="flex items-center justify-between gap-2 shrink-0">
               <h3 className="text-sm font-semibold text-[#F4F4F5]">
