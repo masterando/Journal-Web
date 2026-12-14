@@ -1,4 +1,6 @@
-import { ShieldAlert } from 'lucide-react';
+import { useEffect } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { Gauge, Layers, ShieldAlert, Timer, Trophy } from 'lucide-react';
 import { AppLanguage, MarketType, RiskBreach } from '../types/journal';
 import { formatCountdown } from '../utils/format';
 import { t } from '../utils/i18n';
@@ -12,6 +14,54 @@ interface RiskLockModalProps {
   onClose: () => void;
 }
 
+type BreachSeverity = 'loss' | 'caution' | 'profit';
+
+function getBreachSeverity(code: RiskBreach['code']): BreachSeverity {
+  if (code === 'DAILY_LOSS' || code === 'WEEKLY_LOSS') return 'loss';
+  if (code === 'DAILY_PROFIT' || code === 'WEEKLY_PROFIT') return 'profit';
+  return 'caution';
+}
+
+function getBreachIcon(code: RiskBreach['code']) {
+  switch (code) {
+    case 'COOLDOWN':
+      return Timer;
+    case 'DAILY_LOSS':
+    case 'WEEKLY_LOSS':
+      return ShieldAlert;
+    case 'DAILY_PROFIT':
+    case 'WEEKLY_PROFIT':
+      return Trophy;
+    case 'MAX_ACTIVE_FUTURES':
+      return Layers;
+    case 'MAX_TRADES_TODAY':
+      return Gauge;
+  }
+}
+
+const SEVERITY_STYLES: Record<
+  BreachSeverity,
+  {
+    text: string;
+    dot: string;
+  }
+> = {
+  loss: {
+    text: 'text-rose-400',
+    dot: 'bg-rose-400',
+  },
+  caution: {
+    text: 'text-amber-400',
+    dot: 'bg-amber-400',
+  },
+  profit: {
+    text: 'text-emerald-400',
+    dot: 'bg-emerald-400',
+  },
+};
+
+const MODAL_EASE = [0.22, 1, 0.36, 1] as const;
+
 export function RiskLockModal({
   isOpen,
   marketType,
@@ -20,59 +70,150 @@ export function RiskLockModal({
   language,
   onClose,
 }: RiskLockModalProps) {
-  if (!isOpen) return null;
+  const prefersReducedMotion = useReducedMotion();
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
+  const primaryBreach =
+    breaches.find((b) => getBreachSeverity(b.code) === 'loss') ??
+    breaches.find((b) => b.code === 'COOLDOWN') ??
+    breaches.find((b) => getBreachSeverity(b.code) === 'caution') ??
+    breaches[0];
+
+  const primarySeverity: BreachSeverity = primaryBreach
+    ? getBreachSeverity(primaryBreach.code)
+    : 'loss';
+  const primaryColor = SEVERITY_STYLES[primarySeverity];
+  const PrimaryIcon = primaryBreach ? getBreachIcon(primaryBreach.code) : ShieldAlert;
+
+  const hasCooldown = breaches.some((b) => b.code === 'COOLDOWN') && cooldownRemainingMs > 0;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="risk-lock-title"
-    >
-      <div className="w-full max-w-md rounded-3xl bg-[#141417] border border-rose-500/25 p-6 shadow-2xl">
-        <div className="flex items-center gap-3 mb-4">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-400">
-            <ShieldAlert className="h-5 w-5" />
-          </div>
-          <div>
-            <h2 id="risk-lock-title" className="text-lg font-semibold text-[#F4F4F5]">
-              {t(language, 'riskLimitLockedTitle')}
-            </h2>
-            <p className="text-xs text-zinc-400">
-              {marketType === 'FUTURE' ? 'Future & Scalp execution locked' : 'Spot execution locked'}
-            </p>
-          </div>
-        </div>
-
-        <p className="text-sm text-zinc-300 leading-relaxed mb-4">
-          New entries are strictly blocked until your active risk rule violations clear. Protect your capital and follow your protocol.
-        </p>
-
-        <div className="space-y-2.5 mb-6">
-          {breaches.map((b) => (
-            <div key={b.code} className="rounded-2xl bg-[#1D1D22] p-3.5 border border-rose-500/15">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-medium text-rose-400">{b.title}</span>
-                {b.code === 'COOLDOWN' && cooldownRemainingMs > 0 && (
-                  <span className="font-num text-xs font-semibold text-amber-400">
-                    {formatCountdown(cooldownRemainingMs)}
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-zinc-400 mt-1">{b.detail}</p>
-            </div>
-          ))}
-        </div>
-
-        {/* Strict 1-button Close modal */}
-        <button
-          type="button"
+    <AnimatePresence>
+      {isOpen && (
+        <motion.div
+          key="risk-lock-backdrop"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={
+            prefersReducedMotion
+              ? { duration: 0 }
+              : { duration: 0.16, ease: MODAL_EASE }
+          }
           onClick={onClose}
-          className="w-full py-3 rounded-2xl bg-[#F4F4F5] text-[#09090B] text-sm font-semibold hover:bg-white transition-colors cursor-pointer"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-md p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="risk-lock-title"
         >
-          {t(language, 'close')}
-        </button>
-      </div>
-    </div>
+          <motion.div
+            key="risk-lock-card"
+            initial={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, scale: 0.97, y: 8 }
+            }
+            animate={
+              prefersReducedMotion
+                ? { opacity: 1 }
+                : { opacity: 1, scale: 1, y: 0 }
+            }
+            exit={
+              prefersReducedMotion
+                ? { opacity: 0 }
+                : { opacity: 0, scale: 0.98, y: 4 }
+            }
+            transition={
+              prefersReducedMotion
+                ? { duration: 0 }
+                : { duration: 0.18, ease: MODAL_EASE }
+            }
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[356px] max-h-[calc(100dvh-2rem)] overflow-y-auto obsidian-scroll rounded-3xl bg-[#0B0B0E] border border-white/[0.08] shadow-[0_24px_72px_rgba(0,0,0,0.85)] px-6 pt-7 pb-6"
+          >
+            {/* Direct Left-Aligned Typographic Header */}
+            <div className="text-left">
+              <PrimaryIcon
+                size={22}
+                strokeWidth={1.9}
+                className={primaryColor.text}
+                aria-hidden="true"
+              />
+
+              <h2
+                id="risk-lock-title"
+                className="mt-3 text-xl font-semibold tracking-[-0.03em] text-[#F4F4F5] leading-snug"
+              >
+                {t(language, 'riskLimitLockedTitle')}
+              </h2>
+
+              <p className="mt-1 text-[13px] text-zinc-400">
+                {marketType === 'FUTURE'
+                  ? 'Future and Scalp entries are paused'
+                  : 'Spot entries are paused'}
+              </p>
+            </div>
+
+            {/* Architectural Countdown Stage */}
+            {hasCooldown && (
+              <div className="pt-5 pb-1">
+                <div className="tabular-nums text-[40px] font-semibold tracking-[-0.04em] leading-none text-amber-400">
+                  {formatCountdown(cooldownRemainingMs)}
+                </div>
+                <p className="text-[13px] text-zinc-500 mt-1.5">
+                  Remaining cool-down
+                </p>
+              </div>
+            )}
+
+            {/* Flat Hairline Breach List */}
+            {breaches.length > 0 && (
+              <div className="mt-5 border-t border-white/[0.06] divide-y divide-white/[0.06]">
+                {breaches.map((b) => {
+                  const rowColor = SEVERITY_STYLES[getBreachSeverity(b.code)];
+                  return (
+                    <div key={b.code} className="py-3.5 last:pb-1">
+                      <div className="flex items-center gap-2.5">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${rowColor.dot}`}
+                          aria-hidden="true"
+                        />
+                        <span className={`text-sm font-medium leading-snug ${rowColor.text}`}>
+                          {b.title}
+                        </span>
+                      </div>
+                      <p className="text-[13px] text-zinc-400 mt-1 pl-4 leading-relaxed">
+                        {b.detail}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Action Footer */}
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-5 h-9 rounded-full bg-[#F4F4F5] hover:bg-white text-[#09090B] text-[13px] font-semibold transition-colors cursor-pointer"
+              >
+                Understood
+              </button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
   );
 }

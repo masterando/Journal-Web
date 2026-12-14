@@ -842,341 +842,352 @@ export function TradeDetail({
   );
 
   return (
-    <div className="min-h-[calc(100vh-48px)] flex flex-col gap-2.5">
+    <div className="w-full max-w-[1040px] mx-auto space-y-4">
       {/* Mobile-Only Minimal Back Button (desktop navigates via Left Sidebar) */}
-      <div className="md:hidden shrink-0">
+      <div className="md:hidden">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#1E1E25] border border-white/[0.12] text-xs font-medium text-zinc-300 hover:text-white hover:bg-[#272730] transition-colors cursor-pointer"
+          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#16161B] border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back to {trade.marketType === 'FUTURE' ? 'Future' : 'Spot'}
         </button>
       </div>
 
-      {/* Compact Single-Row Hero Strip */}
+      {/* Unified Hero Card + Integrated Action Strip */}
       <BentoEnter
         delay={0}
-        className="shrink-0 w-full overflow-hidden p-0 flex flex-col sm:flex-row sm:items-stretch justify-between rounded-2xl bg-[#1A1A20] border border-white/[0.12]"
+        className="w-full rounded-3xl bg-[#0F0F13] border border-white/[0.08] overflow-hidden"
       >
-        {/* Left Identity */}
-        <div className="min-w-0 flex-1 px-5 py-3.5 flex flex-col gap-1.5">
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={onBack}
-              title="Back"
-              aria-label="Back"
-              className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </button>
-            <TradeNumberBadge number={trade.tradeNumber} size="sm" />
-            <h1 className="font-num text-lg sm:text-xl font-bold text-[#F4F4F5] leading-tight">
-              <PairLabel pair={trade.pair} />
-            </h1>
-            <span
-              className={`font-num px-2 py-0.5 rounded-md text-xs font-semibold ${
-                trade.side === 'LONG'
-                  ? 'bg-emerald-500/15 text-emerald-400'
-                  : 'bg-rose-500/15 text-rose-400'
-              }`}
-            >
-              {trade.side}
-              {trade.marketType === 'FUTURE' ? ` ${trade.leverage}x` : ''}
-            </span>
-            <span
-              className={`font-num px-2 py-0.5 rounded-md text-xs font-semibold ${
-                trade.status === 'TP'
-                  ? 'bg-emerald-500/15 text-emerald-400'
-                  : trade.status === 'SL'
-                  ? 'bg-rose-500/15 text-rose-400'
-                  : trade.status === 'RUN'
-                  ? 'bg-amber-500/15 text-amber-400'
-                  : 'bg-zinc-500/15 text-zinc-300'
-              }`}
-            >
-              {trade.status}
-            </span>
-            {trade.isBreakevenMoved && (
-              <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-amber-500/15 text-amber-400">
-                SL @ BEP
+        {/* Top Row */}
+        <div className="px-6 py-5 flex flex-wrap items-center justify-between gap-4">
+          {/* Left Identity */}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                onClick={onBack}
+                title="Back"
+                aria-label="Back"
+                className="p-1.5 -ml-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+              <TradeNumberBadge number={trade.tradeNumber} size="sm" />
+              <h1 className="text-2xl font-bold tracking-[-0.03em] text-[#F4F4F5] tabular-nums leading-tight">
+                <PairLabel pair={trade.pair} />
+              </h1>
+              <span
+                className={`tabular-nums px-2 py-0.5 rounded-full text-xs font-semibold ${
+                  trade.side === 'LONG'
+                    ? 'bg-emerald-500/15 text-emerald-400'
+                    : 'bg-rose-500/15 text-rose-400'
+                }`}
+              >
+                {trade.side}
+                {trade.marketType === 'FUTURE' ? ` ${trade.leverage}x` : ''}
               </span>
-            )}
-          </div>
+              <span
+                className={`tabular-nums px-2 py-0.5 rounded-full text-xs font-semibold ${
+                  trade.status === 'TP'
+                    ? 'bg-emerald-500/15 text-emerald-400'
+                    : trade.status === 'SL'
+                    ? 'bg-rose-500/15 text-rose-400'
+                    : trade.status === 'RUN'
+                    ? 'bg-amber-500/15 text-amber-400'
+                    : 'bg-zinc-500/15 text-zinc-300'
+                }`}
+              >
+                {trade.status}
+              </span>
+              {trade.isBreakevenMoved && (
+                <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-500/15 text-amber-400">
+                  SL@BEP
+                </span>
+              )}
+            </div>
 
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-zinc-400">
-            <span>{account?.name ?? 'Main Account'}</span>
-            {trade.strategy && (
-              <>
-                <span className="text-zinc-600">·</span>
-                <span>{trade.strategy}</span>
-              </>
-            )}
             {(() => {
               const tags = parseTags(trade.tags);
-              if (tags.length === 0) return null;
+              const tagText = tags
+                .map((tg) => (tg.startsWith('#') ? tg : `#${tg}`))
+                .join(' ');
               return (
-                <>
+                <p className="mt-1.5 text-[13px] text-zinc-400 leading-snug flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <span>{account?.name ?? 'Main Account'}</span>
+                  {trade.strategy && (
+                    <>
+                      <span className="text-zinc-600">·</span>
+                      <span>{trade.strategy}</span>
+                    </>
+                  )}
+                  {tagText && (
+                    <>
+                      <span className="text-zinc-600">·</span>
+                      <span className="text-zinc-300">{tagText}</span>
+                    </>
+                  )}
                   <span className="text-zinc-600">·</span>
-                  <div className="inline-flex flex-wrap items-center gap-1.5">
-                    {tags.map((tg) => (
-                      <span
-                        key={tg}
-                        className="px-2 py-0.5 rounded-md bg-[#22222A] text-[11px] font-medium text-zinc-400"
-                      >
-                        {tg.startsWith('#') ? tg : `#${tg}`}
-                      </span>
-                    ))}
-                  </div>
-                </>
+                  <span className="tabular-nums text-zinc-400">
+                    {formatTradeTimeRange(trade.openTimeMillis, trade.closeTimeMillis, trade.status)}
+                  </span>
+                </p>
               );
             })()}
           </div>
 
-          <div className="text-xs font-num text-zinc-500">
-            {formatTradeTimeRange(trade.openTimeMillis, trade.closeTimeMillis, trade.status)}
+          {/* Right Metrics & Dominant PnL */}
+          <div className="flex flex-wrap items-center gap-5 shrink-0 ml-auto">
+            {(() => {
+              const endMillis =
+                trade.status !== 'RUN' && trade.closeTimeMillis ? trade.closeTimeMillis : nowTick;
+              const marginUsd =
+                trade.marketType === 'FUTURE' && trade.leverage > 0
+                  ? sizing.positionSizeUsd / trade.leverage
+                  : sizing.positionSizeUsd;
+              const realizedValue = trade.status === 'RUN' ? priorRealizedPartials : trade.pnlDollar;
+              const realizedFormatted =
+                realizedValue === 0 && !privacyMode
+                  ? `+${formatMoney(0, data.settings.displayCurrency, false)}`
+                  : formatMoney(realizedValue, data.settings.displayCurrency, privacyMode, {
+                      signed: true,
+                    });
+
+              return (
+                <div className="hidden md:flex items-center divide-x divide-white/[0.08]">
+                  <div className="pr-5">
+                    <div className="text-xs text-zinc-500">Hold Time</div>
+                    <div className="text-[15px] font-semibold tabular-nums text-[#F4F4F5] mt-0.5">
+                      {formatHoldDuration(trade.openTimeMillis, endMillis)}
+                    </div>
+                  </div>
+                  <div className="px-5">
+                    <div className="text-xs text-zinc-500">Margin</div>
+                    <div className="text-[15px] font-semibold tabular-nums text-[#F4F4F5] mt-0.5">
+                      {formatMoney(marginUsd, data.settings.displayCurrency, privacyMode)}
+                    </div>
+                  </div>
+                  <div className="pl-5">
+                    <div className="text-xs text-zinc-500">Realized</div>
+                    <div
+                      className={`text-[15px] font-semibold tabular-nums mt-0.5 ${
+                        realizedValue > 0
+                          ? 'text-emerald-400'
+                          : realizedValue < 0
+                          ? 'text-rose-400'
+                          : 'text-[#F4F4F5]'
+                      }`}
+                    >
+                      {realizedFormatted}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div
+              className={`px-4 py-2.5 rounded-2xl text-right ${
+                displayedPnl >= 0 ? 'bg-emerald-500/[0.06]' : 'bg-rose-500/[0.06]'
+              }`}
+            >
+              <div
+                className={`text-3xl font-bold tracking-[-0.03em] tabular-nums leading-none ${
+                  displayedPnl > 0
+                    ? 'text-emerald-400'
+                    : displayedPnl < 0
+                    ? 'text-rose-400'
+                    : 'text-[#F4F4F5]'
+                }`}
+              >
+                {formatMoney(displayedPnl, data.settings.displayCurrency, privacyMode, {
+                  signed: true,
+                })}
+              </div>
+              <div className="tabular-nums text-[13px] text-zinc-400 mt-1">
+                {formatR(displayedR)} ·{' '}
+                {formatPercent(
+                  trade.status === 'RUN' ? latestMtm?.unrealizedPnlPercent ?? 0 : trade.pnlPercent
+                )}
+              </div>
+            </div>
           </div>
         </div>
 
-        {/* Middle 3-Metric Strip */}
-        {(() => {
-          const endMillis =
-            trade.status !== 'RUN' && trade.closeTimeMillis ? trade.closeTimeMillis : nowTick;
-          const marginUsd =
-            trade.marketType === 'FUTURE' && trade.leverage > 0
-              ? sizing.positionSizeUsd / trade.leverage
-              : sizing.positionSizeUsd;
-          const realizedValue = trade.status === 'RUN' ? priorRealizedPartials : trade.pnlDollar;
-          const realizedFormatted =
-            realizedValue === 0 && !privacyMode
-              ? `+${formatMoney(0, data.settings.displayCurrency, false)}`
-              : formatMoney(realizedValue, data.settings.displayCurrency, privacyMode, {
-                  signed: true,
-                });
-
-          return (
-            <div className="hidden lg:flex items-center self-stretch shrink-0 px-2 divide-x divide-white/[0.06]">
-              <div className="px-6 py-3.5 flex flex-col justify-center">
-                <span className="text-xs text-zinc-400 mb-1.5">Hold Time</span>
-                <span className="font-mono text-lg font-bold text-[#F4F4F5] tabular-nums leading-tight">
-                  {formatHoldDuration(trade.openTimeMillis, endMillis)}
-                </span>
-              </div>
-              <div className="px-6 py-3.5 flex flex-col justify-center">
-                <span className="text-xs text-zinc-400 mb-1.5">Margin</span>
-                <span className="font-mono text-lg font-bold text-[#F4F4F5] tabular-nums leading-tight">
-                  {formatMoney(marginUsd, data.settings.displayCurrency, privacyMode)}
-                </span>
-              </div>
-              <div className="px-6 py-3.5 flex flex-col justify-center">
-                <span className="text-xs text-zinc-400 mb-1.5">Realized</span>
-                <span
-                  className={`font-mono text-lg font-bold tabular-nums leading-tight ${
-                    realizedValue > 0
-                      ? 'text-emerald-400'
-                      : realizedValue < 0
-                      ? 'text-rose-400'
-                      : 'text-[#F4F4F5]'
+        {/* Integrated Bottom Command Bar */}
+        <div className="px-5 py-2.5 border-t border-white/[0.07] bg-[#0B0B0E]/70 flex flex-wrap items-center justify-between gap-3">
+          {(() => {
+            const isClosed = trade.status !== 'RUN';
+            const closedBtnCls = 'opacity-35 pointer-events-none select-none';
+            return (
+              <div className="inline-flex flex-wrap items-center gap-0.5 rounded-full bg-[#141418] border border-white/[0.08] p-1">
+                <button
+                  type="button"
+                  onClick={() => void handleInstantMtmSync()}
+                  disabled={isClosed || fetchingPrice}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-[#F4F4F5] hover:bg-white/[0.08] transition-colors whitespace-nowrap cursor-pointer ${
+                    isClosed ? closedBtnCls : 'disabled:opacity-60'
                   }`}
                 >
-                  {realizedFormatted}
-                </span>
+                  <Activity
+                    className={`h-[13px] w-[13px] shrink-0 ${fetchingPrice ? 'animate-pulse' : ''}`}
+                  />
+                  MTM
+                </button>
+                <button
+                  type="button"
+                  disabled={isClosed || remainingPct <= 0}
+                  onClick={handleOpenPartial}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-[#F4F4F5] hover:bg-white/[0.08] transition-colors whitespace-nowrap cursor-pointer ${
+                    isClosed ? closedBtnCls : 'disabled:opacity-40'
+                  }`}
+                >
+                  <Layers className="h-[13px] w-[13px] shrink-0" />
+                  PARTIAL
+                </button>
+                <button
+                  type="button"
+                  onClick={handleMoveSlToBep}
+                  disabled={isClosed}
+                  title={trade.isBreakevenMoved ? 'Restore original SL' : 'Move SL to breakeven'}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    trade.isBreakevenMoved
+                      ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30 hover:bg-amber-500/20'
+                      : 'text-amber-400 hover:bg-amber-500/10'
+                  } ${isClosed ? closedBtnCls : ''}`}
+                >
+                  <ShieldCheck className="h-[13px] w-[13px] shrink-0" />
+                  BEP
+                </button>
+                <button
+                  type="button"
+                  disabled={isClosed}
+                  onClick={handleOpenQuickClose}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    displayedPnl >= 0
+                      ? 'text-emerald-400 hover:bg-emerald-500/10'
+                      : 'text-rose-400 hover:bg-rose-500/10'
+                  } ${isClosed ? closedBtnCls : ''}`}
+                >
+                  <CheckCircle2 className="h-[13px] w-[13px] shrink-0" />
+                  CLOSE
+                </button>
               </div>
-            </div>
-          );
-        })()}
+            );
+          })()}
 
-        {/* Right PnL Panel */}
-        <div
-          className={`border-t sm:border-t-0 sm:border-l border-white/[0.06] px-6 py-3.5 flex flex-col justify-center items-end text-right shrink-0 ${
-            displayedPnl >= 0 ? 'bg-emerald-500/[0.04]' : 'bg-rose-500/[0.04]'
-          }`}
-        >
-          <div
-            className={`font-num text-3xl sm:text-4xl font-bold tracking-tight leading-none ${
-              displayedPnl > 0 ? 'text-emerald-400' : displayedPnl < 0 ? 'text-rose-400' : 'text-[#F4F4F5]'
-            }`}
-          >
-            {formatMoney(displayedPnl, data.settings.displayCurrency, privacyMode, { signed: true })}
-          </div>
-          <div className="font-num text-[11px] text-zinc-400 mt-1.5 text-right self-end">
-            {formatR(displayedR)} ·{' '}
-            {formatPercent(
-              trade.status === 'RUN' ? latestMtm?.unrealizedPnlPercent ?? 0 : trade.pnlPercent
-            )}
+          <div className="inline-flex items-center gap-0.5 rounded-full bg-[#141418] border border-white/[0.08] p-1 ml-auto">
+            <button
+              type="button"
+              onClick={() => setAiReviewOpen(true)}
+              title="AI Trade Review"
+              aria-label="AI Trade Review"
+              className="rounded-full p-2 text-zinc-200 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onEdit(trade)}
+              title="Edit trade"
+              aria-label="Edit trade"
+              className="rounded-full p-2 text-zinc-200 hover:text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveAction('DELETE')}
+              title="Delete trade"
+              aria-label="Delete trade"
+              className="rounded-full p-2 text-rose-400 hover:text-rose-300 hover:bg-white/[0.08] transition-colors cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
       </BentoEnter>
 
-      {/* Dedicated Action Row Between Hero Card & Lower Cards */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3">
-        {(() => {
-          const isClosed = trade.status !== 'RUN';
-          const closedBtnCls = 'opacity-35 pointer-events-none select-none';
-          return (
-            <div className="rounded-full bg-[#16161B] border border-white/[0.08] px-1.5 py-1 inline-flex flex-wrap items-center gap-0.5">
-              <button
-                type="button"
-                onClick={() => void handleInstantMtmSync()}
-                disabled={isClosed || fetchingPrice}
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-[#F4F4F5] hover:bg-white/[0.08] transition-colors whitespace-nowrap cursor-pointer ${
-                  isClosed ? closedBtnCls : 'disabled:opacity-60'
-                }`}
-              >
-                <Activity className={`h-[13px] w-[13px] shrink-0 ${fetchingPrice ? 'animate-pulse' : ''}`} />
-                MTM
-              </button>
-              <button
-                type="button"
-                disabled={isClosed || remainingPct <= 0}
-                onClick={handleOpenPartial}
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-[#F4F4F5] hover:bg-white/[0.08] transition-colors whitespace-nowrap cursor-pointer ${
-                  isClosed ? closedBtnCls : 'disabled:opacity-40'
-                }`}
-              >
-                <Layers className="h-[13px] w-[13px] shrink-0" />
-                PARTIAL
-              </button>
-              <button
-                type="button"
-                onClick={handleMoveSlToBep}
-                disabled={isClosed}
-                title={trade.isBreakevenMoved ? 'Restore original SL' : 'Move SL to breakeven'}
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                  trade.isBreakevenMoved
-                    ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30 hover:bg-amber-500/20'
-                    : 'text-amber-400 hover:bg-amber-500/10'
-                } ${isClosed ? closedBtnCls : ''}`}
-              >
-                <ShieldCheck className="h-[13px] w-[13px] shrink-0" />
-                BEP
-              </button>
-              <button
-                type="button"
-                disabled={isClosed}
-                onClick={handleOpenQuickClose}
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                  displayedPnl >= 0
-                    ? 'text-emerald-400 hover:bg-emerald-500/10'
-                    : 'text-rose-400 hover:bg-rose-500/10'
-                } ${isClosed ? closedBtnCls : ''}`}
-              >
-                <CheckCircle2 className="h-[13px] w-[13px] shrink-0" />
-                CLOSE
-              </button>
-            </div>
-          );
-        })()}
-
-        <div className="rounded-full bg-[#16161B] border border-white/[0.08] px-2 py-1 inline-flex items-center gap-1 ml-auto">
-          <button
-            type="button"
-            onClick={() => setAiReviewOpen(true)}
-            title="AI Trade Review"
-            aria-label="AI Trade Review"
-            className="rounded-full p-2 text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => onEdit(trade)}
-            title="Edit trade"
-            aria-label="Edit trade"
-            className="rounded-full p-2 text-white hover:bg-white/[0.08] transition-colors cursor-pointer"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveAction('DELETE')}
-            title="Delete trade"
-            aria-label="Delete trade"
-            className="rounded-full p-2 text-rose-500 hover:bg-white/[0.08] transition-colors cursor-pointer"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* Main 2-Card Bento Split */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        {/* Left Card (8 cols): Setup Metrics + MTM / Partial TP + Before / Post Review */}
+      {/* Main 7:5 Grid Below Hero */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+        {/* Left Data Dossier (7 cols) */}
         <BentoEnter
           delay={0.03}
-          className="lg:col-span-8 bg-[#141419] rounded-2xl border border-white/[0.06] overflow-hidden flex flex-col divide-y divide-white/[0.06] min-w-0"
+          className="lg:col-span-7 rounded-3xl bg-[#0F0F13] border border-white/[0.08] divide-y divide-white/[0.07] flex flex-col min-w-0"
         >
-          {/* 1. Row 1: Setup Metrics */}
-          <div className="shrink-0 p-3.5 sm:p-4">
-            <div className="flex items-center justify-between mb-2">
-              <h2 className="text-sm font-semibold text-[#F4F4F5]">Setup Metrics</h2>
-            </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2">
+          {/* Zone 1: Setup Metrics */}
+          <div className="px-6 py-5">
+            <h2 className="text-[13px] font-semibold text-zinc-200 mb-3.5">Setup Metrics</h2>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-4">
               <div>
-                <div className="text-[11px] text-zinc-500">Entry Price</div>
-                <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
+                <div className="text-xs text-zinc-500">Entry Price</div>
+                <div className="text-[15px] font-semibold tabular-nums text-[#F4F4F5] mt-0.5">
                   {formatPrice(trade.entryPrice)}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Stop Loss</div>
-                <div className="font-num text-sm font-semibold text-rose-400 mt-0.5">
+                <div className="text-xs text-zinc-500">Stop Loss</div>
+                <div className="text-[15px] font-semibold tabular-nums text-rose-400 mt-0.5">
                   {formatPrice(trade.stopLossPrice)}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Take Profit</div>
-                <div className="font-num text-sm font-semibold text-emerald-400 mt-0.5">
+                <div className="text-xs text-zinc-500">Take Profit</div>
+                <div className="text-[15px] font-semibold tabular-nums text-emerald-400 mt-0.5">
                   {formatPrice(trade.takeProfitPrice)}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">
+                <div className="text-xs text-zinc-500">
                   {trade.status === 'RUN' ? 'Latest Mark' : 'Exit Price'}
                 </div>
-                <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
+                <div className="text-[15px] font-semibold tabular-nums text-[#F4F4F5] mt-0.5">
                   {formatPrice(trade.status === 'RUN' ? latestMtm?.markPrice : trade.exitPrice)}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Risk ({trade.riskPercent}%)</div>
-                <div className="font-num text-sm font-semibold text-amber-400 mt-0.5">
+                <div className="text-xs text-zinc-500">Risk ({trade.riskPercent}%)</div>
+                <div className="text-[15px] font-semibold tabular-nums text-amber-400 mt-0.5">
                   {formatMoney(sizing.riskDollar, data.settings.displayCurrency, privacyMode)}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Position Size</div>
-                <div className="font-num text-sm font-semibold text-zinc-200 mt-0.5">
-                  {formatMoney(sizing.positionSizeUsd, data.settings.displayCurrency, privacyMode, { compact: true })}
+                <div className="text-xs text-zinc-500">Position Size</div>
+                <div className="text-[15px] font-semibold tabular-nums text-zinc-200 mt-0.5">
+                  {formatMoney(sizing.positionSizeUsd, data.settings.displayCurrency, privacyMode, {
+                    compact: true,
+                  })}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Est. R:R</div>
-                <div className="font-num text-sm font-semibold text-zinc-200 mt-0.5">
+                <div className="text-xs text-zinc-500">Est. R:R</div>
+                <div className="text-[15px] font-semibold tabular-nums text-zinc-200 mt-0.5">
                   {sizing.estRR ? `1 : ${sizing.estRR.toFixed(2)}` : '—'}
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Fee / Funding</div>
-                <div className="font-num text-sm font-semibold text-zinc-300 mt-0.5">
+                <div className="text-xs text-zinc-500">Fee / Funding</div>
+                <div className="text-[15px] font-semibold tabular-nums text-zinc-300 mt-0.5">
                   {formatMoney(trade.feeDollar, data.settings.displayCurrency, privacyMode)} /{' '}
-                  {formatMoney(trade.fundingDollar, data.settings.displayCurrency, privacyMode, { signed: true })}
+                  {formatMoney(trade.fundingDollar, data.settings.displayCurrency, privacyMode, {
+                    signed: true,
+                  })}
                 </div>
               </div>
             </div>
           </div>
 
-          {/* 2. Row 2: Mark-to-Market (MTM) | Partial TP */}
-          <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-white/[0.06]">
-            {/* Mark-to-Market (MTM) */}
-            <div className="p-3.5 sm:p-4 flex flex-col gap-2 min-w-0 min-h-0">
-              <div className="flex items-center justify-between gap-2 shrink-0">
+          {/* Zone 2: Mark-to-Market | Partial TP */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.07]">
+            {/* Left: Mark-to-Market */}
+            <div className="sm:col-span-7 px-6 py-5 flex flex-col min-w-0">
+              <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="text-sm font-semibold text-[#F4F4F5] truncate">Mark-to-Market</h2>
+                  <h2 className="text-[13px] font-semibold text-zinc-200 truncate">
+                    Mark-to-Market
+                  </h2>
                   {mtmViewMode === 'chart' && hoveredMtm && (
-                    <span className="font-num text-[11px] truncate flex items-center gap-1">
+                    <span className="tabular-nums text-xs truncate flex items-center gap-1">
                       <span className="text-zinc-400">{formatPrice(hoveredMtm.markPrice)}</span>
                       <span className="text-zinc-600">·</span>
                       <span
@@ -1200,7 +1211,7 @@ export function TradeDetail({
                 <div
                   role="tablist"
                   aria-label="MTM display mode"
-                  className="inline-flex items-center rounded-full bg-[#0D0D11] border border-white/[0.08] p-0.5 text-[11px] shrink-0"
+                  className="inline-flex items-center rounded-full bg-[#0B0B0E] border border-white/[0.08] p-0.5 text-xs shrink-0"
                 >
                   <button
                     type="button"
@@ -1234,8 +1245,11 @@ export function TradeDetail({
               <div className="h-[176px] w-full">
                 {mtmViewMode === 'chart' ? (
                   mtmChart ? (
-                    <div className="h-full w-full flex items-center justify-center rounded-2xl bg-transparent border border-white/[0.04] p-2.5">
-                      <svg viewBox={`0 0 ${mtmChart.w} ${mtmChart.h}`} className="w-full h-full overflow-visible">
+                    <div className="h-full w-full flex items-center justify-center py-1">
+                      <svg
+                        viewBox={`0 0 ${mtmChart.w} ${mtmChart.h}`}
+                        className="w-full h-full overflow-visible"
+                      >
                         {mtmChart.showZeroLine && (
                           <line
                             x1="12"
@@ -1281,7 +1295,7 @@ export function TradeDetail({
                               cy={pt.y}
                               r="4"
                               fill={pt.m.unrealizedPnlDollar >= 0 ? '#10B981' : '#F43F5E'}
-                              stroke="#141419"
+                              stroke="#0F0F13"
                               strokeWidth="2"
                               style={{ transformBox: 'fill-box', transformOrigin: 'center' }}
                               className="transition-transform duration-150 motion-safe:group-hover:scale-125"
@@ -1298,7 +1312,7 @@ export function TradeDetail({
                       </svg>
                     </div>
                   ) : (
-                    <div className="h-full w-full flex items-center justify-center rounded-2xl bg-transparent border border-white/[0.04] px-3 py-3.5">
+                    <div className="h-full w-full flex items-center justify-center px-2">
                       <EmptyStateCandles
                         compact
                         title={
@@ -1313,7 +1327,7 @@ export function TradeDetail({
                     </div>
                   )
                 ) : tradeMtms.length === 0 ? (
-                  <div className="h-full w-full flex items-center justify-center rounded-2xl bg-transparent border border-white/[0.04] px-3 py-3.5">
+                  <div className="h-full w-full flex items-center justify-center px-2">
                     <EmptyStateCandles
                       compact
                       title="No MTM Data Found"
@@ -1328,19 +1342,19 @@ export function TradeDetail({
                     }`}
                   >
                     {[...tradeMtms].reverse().map((m) => (
-                      <div key={m.id} className="flex items-center justify-between py-1.5 text-xs gap-3">
+                      <div key={m.id} className="flex items-center justify-between py-2 text-xs gap-3">
                         <div className="min-w-0">
-                          <div className="font-num font-semibold text-[#F4F4F5] truncate">
+                          <div className="tabular-nums font-semibold text-[#F4F4F5] truncate">
                             Mark {formatPrice(m.markPrice)}
                           </div>
-                          <div className="text-[11px] text-zinc-500 truncate mt-0.5">
+                          <div className="text-xs text-zinc-500 truncate mt-0.5">
                             {formatDateTime(m.timestampMillis)}
                             {m.note ? ` · ${m.note}` : ''}
                           </div>
                         </div>
                         <div className="text-right shrink-0">
                           <div
-                            className={`font-num font-semibold ${
+                            className={`tabular-nums font-semibold ${
                               m.unrealizedPnlDollar >= 0 ? 'text-emerald-400' : 'text-rose-400'
                             }`}
                           >
@@ -1351,7 +1365,7 @@ export function TradeDetail({
                               { signed: true }
                             )}
                           </div>
-                          <div className="font-num text-[11px] text-zinc-500">
+                          <div className="tabular-nums text-xs text-zinc-500">
                             {formatR(m.unrealizedPnlR)}
                           </div>
                         </div>
@@ -1362,61 +1376,77 @@ export function TradeDetail({
               </div>
             </div>
 
-            {/* Partial TP Scale-Outs */}
-            <div className="p-3.5 sm:p-4 flex flex-col gap-2 min-w-0 min-h-0">
-              <div className="flex items-center justify-between gap-2 shrink-0">
-                <h2 className="text-sm font-semibold text-[#F4F4F5]">
-                  Partial TP <span className="font-num">{100 - remainingPct}%</span>
-                </h2>
+            {/* Right: Partial TP */}
+            <div className="sm:col-span-5 px-6 py-5 flex flex-col justify-between min-w-0">
+              <div className="flex items-center justify-between gap-2 mb-3 shrink-0">
+                <h2 className="text-[13px] font-semibold text-zinc-200">Partial TP</h2>
+                <span className="tabular-nums text-xs text-zinc-400">
+                  {100 - remainingPct}%
+                </span>
               </div>
 
-              {tradePartials.length === 0 ? (
-                <div className="flex-1 min-h-[160px] flex items-center justify-center rounded-2xl bg-transparent border border-white/[0.04] p-3">
-                  <EmptyStateCandles compact title="No Partial Exits Found" />
-                </div>
-              ) : (
-                <div className="flex-1 min-h-[160px] max-h-[260px] lg:max-h-none overflow-y-auto obsidian-scroll divide-y divide-white/[0.06] pr-1">
-                  {tradePartials.map((pe) => (
-                    <div key={pe.id} className="flex items-center justify-between py-1 text-xs gap-2.5">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-semibold text-[#F4F4F5]">{pe.label}</span>
-                          <span className="font-num text-zinc-400">{pe.closedPercent}% @ {formatPrice(pe.exitPrice)}</span>
+              <div className="h-[176px] flex flex-col justify-between min-w-0">
+                {tradePartials.length === 0 ? (
+                  <div className="flex-1 flex items-center justify-center">
+                    <EmptyStateCandles compact title="No Partial Exits Found" />
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex-1 min-h-0 overflow-y-auto obsidian-scroll divide-y divide-white/[0.06] pr-1">
+                      {tradePartials.map((pe) => (
+                        <div key={pe.id} className="flex items-center justify-between py-2 text-xs gap-2.5">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-semibold text-[#F4F4F5]">{pe.label}</span>
+                              <span className="tabular-nums text-zinc-400">
+                                {pe.closedPercent}% @ {formatPrice(pe.exitPrice)}
+                              </span>
+                            </div>
+                            <div className="text-xs text-zinc-500 truncate mt-0.5">
+                              {formatDateTime(pe.timestampMillis)}
+                              {pe.note ? ` · ${pe.note}` : ''}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div
+                              className={`tabular-nums font-semibold ${
+                                pe.realizedPnlDollar >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                              }`}
+                            >
+                              {formatMoney(pe.realizedPnlDollar, data.settings.displayCurrency, privacyMode, {
+                                signed: true,
+                              })}
+                            </div>
+                            <div className="tabular-nums text-xs text-zinc-500">
+                              {formatR(pe.realizedPnlR)}
+                            </div>
+                          </div>
                         </div>
-                        <div className="text-[11px] text-zinc-500 truncate mt-0.5">
-                          {formatDateTime(pe.timestampMillis)}
-                          {pe.note ? ` · ${pe.note}` : ''}
-                        </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <div
-                          className={`font-num font-semibold ${
-                            pe.realizedPnlDollar >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                          }`}
-                        >
-                          {formatMoney(pe.realizedPnlDollar, data.settings.displayCurrency, privacyMode, {
-                            signed: true,
-                          })}
-                        </div>
-                        <div className="font-num text-[11px] text-zinc-500">{formatR(pe.realizedPnlR)}</div>
-                      </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-              )}
+
+                    <div className="pt-2.5 mt-2 border-t border-white/[0.06] flex items-center justify-between text-xs text-zinc-400 shrink-0">
+                      <span>Remaining</span>
+                      <span className="tabular-nums font-medium text-zinc-200">
+                        {remainingPct}%
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
-          {/* 3. Row 3: Before Execution | Post-Trade Review */}
-          <div className="shrink-0 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-white/[0.06]">
-            {/* Left: Before Execution */}
-            <div className="p-3.5 sm:p-4 space-y-2 min-w-0">
-              <h2 className="text-sm font-semibold text-[#F4F4F5]">Before Execution</h2>
+          {/* Zone 3: Before Execution | Post-Trade Review */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.07] flex-1">
+            {/* Before Execution */}
+            <div className="px-6 py-5 space-y-3 min-w-0">
+              <h2 className="text-[13px] font-semibold text-zinc-200">Before Execution</h2>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <div className="text-[11px] text-zinc-500">Rule</div>
+                  <div className="text-xs text-zinc-500">Rule</div>
                   <div
-                    className={`text-sm font-semibold mt-0.5 ${
+                    className={`text-sm font-medium mt-0.5 ${
                       trade.ruleCheck === 'FULL'
                         ? 'text-emerald-400'
                         : trade.ruleCheck === 'PARTIAL'
@@ -1428,66 +1458,70 @@ export function TradeDetail({
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-zinc-500">Emotion</div>
-                  <div className="text-sm font-semibold text-[#F4F4F5] mt-0.5">
+                  <div className="text-xs text-zinc-500">Emotion</div>
+                  <div className="text-sm font-medium text-[#F4F4F5] mt-0.5">
                     {trade.emotionBefore || '—'}
                   </div>
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Thesis</div>
-                <div className="text-xs text-zinc-300 leading-relaxed mt-0.5">
-                  {trade.reasonBefore || <span className="text-zinc-600">No thesis recorded.</span>}
-                </div>
+                <div className="text-xs text-zinc-500">Thesis</div>
+                <p className="text-[13px] text-zinc-300 leading-relaxed mt-1">
+                  {trade.reasonBefore || (
+                    <span className="text-zinc-600">No thesis recorded.</span>
+                  )}
+                </p>
               </div>
             </div>
 
-            {/* Right: Post-Trade Review */}
-            <div className="p-3.5 sm:p-4 space-y-2 min-w-0">
-              <h2 className="text-sm font-semibold text-[#F4F4F5]">Post-Trade Review</h2>
+            {/* Post-Trade Review */}
+            <div className="px-6 py-5 space-y-3 min-w-0">
+              <h2 className="text-[13px] font-semibold text-zinc-200">Post-Trade Review</h2>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <div className="text-[11px] text-zinc-500">Grade</div>
-                  <div className="font-num text-sm font-semibold text-[#F4F4F5] mt-0.5">
+                  <div className="text-xs text-zinc-500">Grade</div>
+                  <div className="text-sm font-medium tabular-nums text-[#F4F4F5] mt-0.5">
                     {formatCombinedGrade(trade.grade)}
                   </div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-zinc-500">Emotion After</div>
-                  <div className="text-sm font-semibold text-[#F4F4F5] mt-0.5">
+                  <div className="text-xs text-zinc-500">Emotion After</div>
+                  <div className="text-sm font-medium text-[#F4F4F5] mt-0.5">
                     {trade.emotionAfter || '—'}
                   </div>
                 </div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">Lesson</div>
-                <div className="text-xs text-zinc-300 leading-relaxed mt-0.5">
-                  {trade.lessonLearned || <span className="text-zinc-600">No post-trade lesson yet.</span>}
-                </div>
+                <div className="text-xs text-zinc-500">Lesson</div>
+                <p className="text-[13px] text-zinc-300 leading-relaxed mt-1">
+                  {trade.lessonLearned || (
+                    <span className="text-zinc-600">No post-trade lesson yet.</span>
+                  )}
+                </p>
               </div>
             </div>
           </div>
         </BentoEnter>
 
-        {/* Right Card (4 cols): Standalone Chart Comparison Card */}
+        {/* Right Chart Comparison (5 cols) */}
         <BentoEnter
           delay={0.06}
-          className="lg:col-span-4 bg-[#141419] rounded-2xl border border-white/[0.06] p-4 flex flex-col gap-2.5 min-w-0"
+          className="lg:col-span-5 rounded-3xl bg-[#0F0F13] border border-white/[0.08] p-5 flex flex-col gap-4 h-full min-w-0"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <h2 className="text-sm font-semibold text-[#F4F4F5]">Chart Comparison</h2>
+            <h2 className="text-[13px] font-semibold text-zinc-200">Chart Comparison</h2>
             {trade.screenshotPath && trade.afterScreenshotPath && (
               <button
                 type="button"
                 onClick={() => openLightbox('SPLIT')}
-                className="tap-press inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#22222A] border border-white/[0.08] text-[11px] font-medium text-zinc-300 hover:text-white hover:bg-[#2A2A34] transition-colors cursor-pointer"
+                className="tap-press inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#16161B] border border-white/[0.08] text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
               >
                 Split
               </button>
             )}
           </div>
 
-          <div className="flex-1 min-h-0 flex flex-col gap-2.5">
+          <div className="flex-1 min-h-0 flex flex-col gap-4">
             {(
               [
                 {
@@ -1533,16 +1567,16 @@ export function TradeDetail({
                       void applyChartFile(file, slot, 'Dropped');
                     }
                   }}
-                  className="flex-1 min-h-0 flex flex-col gap-1"
+                  className="flex-1 min-h-0 flex flex-col gap-1.5"
                 >
-                  <div className="text-[11px] font-medium text-zinc-400 px-0.5 shrink-0">{label}</div>
+                  <div className="text-xs font-medium text-zinc-400 px-0.5 shrink-0">{label}</div>
 
                   {imageUrl ? (
                     <div
-                      className={`group/chart relative flex-1 min-h-[140px] lg:min-h-0 flex items-center justify-center rounded-2xl bg-transparent border transition-colors overflow-hidden p-2 ${
+                      className={`group/chart relative flex-1 min-h-[210px] flex items-center justify-center rounded-2xl bg-[#0B0B0E] border transition-colors overflow-hidden p-2 ${
                         isDragOver
                           ? 'border-white/40 ring-1 ring-white/25'
-                          : 'border-white/[0.04]'
+                          : 'border-white/[0.07]'
                       }`}
                     >
                       <img
@@ -1550,11 +1584,11 @@ export function TradeDetail({
                         alt={`${label} screenshot`}
                         referrerPolicy="no-referrer"
                         onClick={() => openLightbox(slot)}
-                        className="w-full h-full max-h-[200px] lg:max-h-none lg:absolute lg:inset-2 lg:w-[calc(100%-1rem)] lg:h-[calc(100%-1rem)] object-contain cursor-zoom-in"
+                        className="w-full h-full max-h-[240px] lg:max-h-none lg:absolute lg:inset-2 lg:w-[calc(100%-1rem)] lg:h-[calc(100%-1rem)] object-contain cursor-zoom-in"
                       />
 
                       {/* Hover Controls: Replace, Remove, Expand */}
-                      <div className="absolute top-2 right-2 flex items-center gap-1.5 opacity-0 group-hover/chart:opacity-100 focus-within:opacity-100 transition-opacity z-10">
+                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 opacity-0 group-hover/chart:opacity-100 focus-within:opacity-100 transition-opacity z-10">
                         <label
                           onClick={(e) => e.stopPropagation()}
                           title={`Replace ${label}`}
@@ -1603,10 +1637,10 @@ export function TradeDetail({
                     </div>
                   ) : (
                     <label
-                      className={`flex-1 min-h-[140px] lg:min-h-0 flex flex-col items-center justify-center gap-1 px-4 py-4 rounded-2xl border border-dashed text-center transition-colors cursor-pointer ${
+                      className={`flex-1 min-h-[210px] flex flex-col items-center justify-center gap-1.5 px-4 py-5 rounded-2xl bg-[#0B0B0E] border border-dashed text-center transition-colors cursor-pointer ${
                         isDragOver
-                          ? 'bg-white/[0.04] border-white/40 text-white'
-                          : 'bg-transparent border-white/[0.08] text-zinc-300 hover:bg-white/[0.02] hover:border-white/[0.16]'
+                          ? 'border-white/40 text-white'
+                          : 'border-white/[0.08] text-zinc-300 hover:bg-[#121216] hover:border-white/[0.16]'
                       }`}
                     >
                       <div className="inline-flex items-center gap-1.5 text-xs font-medium">

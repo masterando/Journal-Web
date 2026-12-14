@@ -968,6 +968,21 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
     year: 'numeric',
   });
 
+  const monthlyCalendarSummary = useMemo(() => {
+    let netPnl = 0;
+    let greenDays = 0;
+    let redDays = 0;
+    for (const cell of calendarCells) {
+      if (!cell) continue;
+      const dayInfo = psychology.dayMap.get(cell.key);
+      if (!dayInfo) continue;
+      netPnl += dayInfo.pnl;
+      if (dayInfo.pnl > 0) greenDays += 1;
+      else if (dayInfo.pnl < 0) redDays += 1;
+    }
+    return { netPnl, greenDays, redDays };
+  }, [calendarCells, psychology.dayMap]);
+
   const shiftMonth = (delta: number) => {
     setSelectedDayKey(null);
     setCalCursor((prev) => {
@@ -3162,23 +3177,24 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
       {subTab === 'PSYCHOLOGY' && (
         <div
           key="psychology"
-          className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:flex-1 items-start"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:flex-1 items-stretch"
         >
-          {/* Left (5 cols): Rule Discipline & Psychology + Execution Grade vs. PnL */}
-          <div className="lg:col-span-5 flex flex-col gap-4">
-            <motion.div
-              {...bentoMotion(0.0)}
-              className="rounded-3xl bg-[#0F0F13] border border-white/[0.06] p-4 flex flex-col gap-3 h-fit"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Left (5 cols): Unified Psychology & Execution Grade Obsidian Dossier */}
+          <motion.div
+            {...bentoMotion(0.0)}
+            className="lg:col-span-5 rounded-3xl bg-[#0F0F13] border border-white/[0.08] divide-y divide-white/[0.07] flex flex-col lg:grid lg:grid-rows-2 h-full"
+          >
+            {/* Top Section: Rule Discipline & Psychology */}
+            <div className="p-6 flex-1 min-h-0 flex flex-col">
+              <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <h3 className="text-sm font-semibold text-[#F4F4F5]">
                   {t(lang, 'ruleDisciplinePsychology')}
                 </h3>
-                <div className="inline-flex rounded-full bg-[#22222A] border border-white/[0.08] p-0.5">
+                <div className="inline-flex rounded-full bg-[#16161B] border border-white/[0.08] p-0.5">
                   <button
                     type="button"
                     onClick={() => setPsychMode('RULE')}
-                    className={`relative px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                    className={`relative px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                       psychMode === 'RULE'
                         ? 'text-[#09090B]'
                         : 'text-zinc-400 hover:text-zinc-200'
@@ -3197,7 +3213,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                   <button
                     type="button"
                     onClick={() => setPsychMode('EMOTION')}
-                    className={`relative px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                    className={`relative px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
                       psychMode === 'EMOTION'
                         ? 'text-[#09090B]'
                         : 'text-zinc-400 hover:text-zinc-200'
@@ -3218,7 +3234,7 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
 
               {psychMode === 'RULE' ? (
                 psychology.rules.every((g) => g.count === 0) ? (
-                  <div className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] py-6 px-3">
+                  <div className="mt-4 flex-1 flex items-center justify-center">
                     <EmptyStateCandles
                       compact
                       title="No Discipline Data Found"
@@ -3226,72 +3242,69 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                     />
                   </div>
                 ) : (
-                <div className="space-y-2">
-                  {psychology.rules.map((g, idx) => {
-                    const wr = g.count > 0 ? (g.wins / g.count) * 100 : 0;
-                    const accentText =
-                      g.status === 'FULL'
-                        ? 'text-emerald-400'
-                        : g.status === 'PARTIAL'
-                        ? 'text-amber-400'
-                        : 'text-rose-400';
-                    const accentBar =
-                      g.status === 'FULL'
-                        ? 'bg-emerald-500'
-                        : g.status === 'PARTIAL'
-                        ? 'bg-amber-500'
-                        : 'bg-rose-500';
+                  <div className="mt-4 flex-1 flex flex-col justify-center divide-y divide-white/[0.06]">
+                    {psychology.rules.map((g, idx) => {
+                      const wr = g.count > 0 ? (g.wins / g.count) * 100 : 0;
+                      const accentText =
+                        g.status === 'FULL'
+                          ? 'text-emerald-400'
+                          : g.status === 'PARTIAL'
+                          ? 'text-amber-400'
+                          : 'text-rose-400';
+                      const accentBar =
+                        g.status === 'FULL'
+                          ? 'bg-emerald-500'
+                          : g.status === 'PARTIAL'
+                          ? 'bg-amber-500'
+                          : 'bg-rose-500';
 
-                    return (
-                      <div
-                        key={g.status}
-                        className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] p-3 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`text-xs font-semibold ${accentText}`}>
-                            {formatRuleCheckLabel(g.status)}
-                          </span>
-                          <span className="font-num text-[11px] text-zinc-400">
-                            {g.count} {g.count === 1 ? 'trade' : 'trades'}
-                          </span>
-                        </div>
-
-                        <div className="flex items-baseline justify-between gap-2">
-                          <div
-                            className={`font-num text-base font-bold ${
-                              g.pnl > 0
-                                ? 'text-emerald-400'
-                                : g.pnl < 0
-                                ? 'text-rose-400'
-                                : 'text-[#F4F4F5]'
-                            }`}
-                          >
-                            {formatMoney(g.pnl, currency, privacyMode, { signed: true })}
+                      return (
+                        <div key={g.status} className="py-3 first:pt-0 last:pb-0 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`text-[13px] font-medium ${accentText}`}>
+                              {formatRuleCheckLabel(g.status)}
+                            </span>
+                            <span className="text-xs text-zinc-500 tabular-nums">
+                              {g.count} {g.count === 1 ? 'trade' : 'trades'}
+                            </span>
                           </div>
-                          <div className="font-num text-[11px] text-zinc-400">
-                            {wr.toFixed(0)}% WR · {formatR(g.totalR)}
+
+                          <div className="flex items-baseline justify-between gap-2">
+                            <div
+                              className={`text-base font-semibold tabular-nums ${
+                                g.pnl > 0
+                                  ? 'text-emerald-400'
+                                  : g.pnl < 0
+                                  ? 'text-rose-400'
+                                  : 'text-[#F4F4F5]'
+                              }`}
+                            >
+                              {formatMoney(g.pnl, currency, privacyMode, { signed: true })}
+                            </div>
+                            <div className="text-xs text-zinc-400 tabular-nums">
+                              {wr.toFixed(0)}% WR · {formatR(g.totalR)}
+                            </div>
+                          </div>
+
+                          <div className="h-1 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                            <motion.div
+                              initial={{ width: 0 }}
+                              animate={{ width: `${wr}%` }}
+                              transition={{
+                                duration: 0.45,
+                                ease: 'easeOut',
+                                delay: Math.min(idx * 0.04, 0.2),
+                              }}
+                              className={`h-full rounded-full ${accentBar}`}
+                            />
                           </div>
                         </div>
-
-                        <div className="h-1.5 w-full rounded-full bg-[#1C1C23] overflow-hidden">
-                          <motion.div
-                            initial={{ width: 0 }}
-                            animate={{ width: `${wr}%` }}
-                            transition={{
-                              duration: 0.45,
-                              ease: 'easeOut',
-                              delay: Math.min(idx * 0.04, 0.2),
-                            }}
-                            className={`h-full rounded-full ${accentBar}`}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
                 )
               ) : psychology.emotions.length === 0 ? (
-                <div className="flex-1 flex items-center justify-center rounded-2xl bg-[#0D0D11] border border-white/[0.06] py-6 px-3">
+                <div className="mt-4 flex-1 flex items-center justify-center">
                   <EmptyStateCandles
                     compact
                     title="No Emotion Data Found"
@@ -3299,26 +3312,35 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                   />
                 </div>
               ) : (
-                <div className="space-y-2 max-h-[280px] overflow-y-auto obsidian-scroll pr-1">
+                <div
+                  className={`mt-4 flex-1 min-h-0 flex flex-col divide-y divide-white/[0.06] ${
+                    psychology.emotions.length <= 3
+                      ? 'justify-center'
+                      : 'overflow-y-auto obsidian-scroll pr-1'
+                  }`}
+                >
                   {psychology.emotions.map((em, idx) => {
                     const wr = em.count > 0 ? (em.wins / em.count) * 100 : 0;
+                    const labelColor =
+                      em.pnl > 0
+                        ? 'text-emerald-400'
+                        : em.pnl < 0
+                        ? 'text-rose-400'
+                        : 'text-amber-400';
                     const barColor = em.pnl >= 0 ? 'bg-emerald-500' : 'bg-rose-500';
                     return (
-                      <div
-                        key={em.emotion}
-                        className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] p-3 space-y-1.5"
-                      >
+                      <div key={em.emotion} className="py-3 first:pt-0 last:pb-0 space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-[#F4F4F5] truncate">
+                          <span className={`text-[13px] font-medium truncate ${labelColor}`}>
                             {em.emotion}
                           </span>
-                          <span className="font-num text-[11px] text-zinc-400 shrink-0">
+                          <span className="text-xs text-zinc-500 tabular-nums shrink-0">
                             {em.count} {em.count === 1 ? 'trade' : 'trades'}
                           </span>
                         </div>
                         <div className="flex items-baseline justify-between gap-2">
                           <div
-                            className={`font-num text-base font-bold ${
+                            className={`text-base font-semibold tabular-nums ${
                               em.pnl > 0
                                 ? 'text-emerald-400'
                                 : em.pnl < 0
@@ -3328,11 +3350,11 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                           >
                             {formatMoney(em.pnl, currency, privacyMode, { signed: true })}
                           </div>
-                          <div className="font-num text-[11px] text-zinc-400">
+                          <div className="text-xs text-zinc-400 tabular-nums">
                             {wr.toFixed(0)}% WR · {formatR(em.totalR)}
                           </div>
                         </div>
-                        <div className="h-1.5 w-full rounded-full bg-[#1C1C23] overflow-hidden">
+                        <div className="h-1 w-full rounded-full bg-white/[0.06] overflow-hidden">
                           <motion.div
                             initial={{ width: 0 }}
                             animate={{ width: `${wr}%` }}
@@ -3349,24 +3371,21 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                   })}
                 </div>
               )}
-            </motion.div>
+            </div>
 
-            {/* Execution Grade vs. PnL Bento Card */}
-            <motion.div
-              {...bentoMotion(0.07)}
-              className="rounded-3xl bg-[#0F0F13] border border-white/[0.06] p-4 flex flex-col gap-3 h-fit"
-            >
-              <div className="flex items-center justify-between gap-2">
+            {/* Bottom Section: Execution Grade vs. PnL */}
+            <div className="p-6 flex-1 min-h-0 flex flex-col">
+              <div className="flex items-center justify-between gap-2 shrink-0">
                 <h3 className="text-sm font-semibold text-[#F4F4F5]">
                   Execution Grade vs. PnL
                 </h3>
-                <span className="rounded-full bg-[#22222A] border border-white/[0.08] px-2.5 py-0.5 font-num text-[11px] font-semibold text-[#F4F4F5] shrink-0">
-                  ★ {gradePerformance.avgGrade.toFixed(1)} / 10
+                <span className="tabular-nums text-[13px] font-semibold text-zinc-200 shrink-0">
+                  {gradePerformance.avgGrade.toFixed(1)} / 10
                 </span>
               </div>
 
               {gradePerformance.tiers.every((tier) => tier.tradeCount === 0) ? (
-                <div className="rounded-2xl bg-[#0D0D11] border border-white/[0.06] py-5 px-3">
+                <div className="mt-4 flex-1 flex items-center justify-center">
                   <EmptyStateCandles
                     compact
                     title="No Execution Grade Data"
@@ -3374,100 +3393,126 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                   />
                 </div>
               ) : (
-              <div className="space-y-2.5 overflow-x-auto obsidian-scroll">
-                {gradePerformance.tiers.map((tier, idx) => {
-                  const hasPnl = Math.abs(tier.netPnlDollar) > 0;
-                  const barPct = hasPnl
-                    ? Math.max(4, (Math.abs(tier.netPnlDollar) / gradePerformance.maxAbsPnl) * 100)
-                    : 0;
+                <div className="mt-4 flex-1 flex flex-col justify-around gap-2">
+                  {gradePerformance.tiers.map((tier, idx) => {
+                    const hasPnl = Math.abs(tier.netPnlDollar) > 0;
+                    const barPct = hasPnl
+                      ? Math.max(4, (Math.abs(tier.netPnlDollar) / gradePerformance.maxAbsPnl) * 100)
+                      : 0;
+                    const tierTextClass =
+                      tier.key === 'A'
+                        ? 'text-emerald-400'
+                        : tier.key === 'B'
+                        ? 'text-amber-400'
+                        : 'text-rose-400';
 
-                  return (
-                    <div key={tier.key} className="space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-semibold shrink-0 ${tier.badgeClass}`}
-                          >
-                            {tier.badge}
-                          </span>
-                          <span className="font-num text-[10px] text-zinc-500 shrink-0">
-                            ({tier.range})
-                          </span>
-                          <span className="font-num text-[11px] text-zinc-400 truncate">
-                            {tier.tradeCount} {tier.tradeCount === 1 ? 'trade' : 'trades'}
-                          </span>
+                    return (
+                      <div key={tier.key} className="space-y-1.5">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div className="flex items-baseline gap-2 min-w-0">
+                            <span className={`text-[13px] font-semibold shrink-0 ${tierTextClass}`}>
+                              {tier.key} ({tier.range})
+                            </span>
+                            <span className="text-xs text-zinc-500 tabular-nums truncate">
+                              {tier.tradeCount} {tier.tradeCount === 1 ? 'trade' : 'trades'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-baseline gap-1.5 shrink-0 tabular-nums text-xs">
+                            <span className="text-zinc-400">
+                              {tier.tradeCount > 0
+                                ? `${tier.winRatePercent.toFixed(0)}% WR · ${formatR(tier.avgR)}`
+                                : '0% WR · 0.00R'}
+                            </span>
+                            <span className="text-zinc-600">·</span>
+                            <span
+                              className={`font-semibold ${
+                                tier.netPnlDollar > 0
+                                  ? 'text-emerald-400'
+                                  : tier.netPnlDollar < 0
+                                  ? 'text-rose-400'
+                                  : 'text-zinc-500'
+                              }`}
+                            >
+                              {formatMoney(tier.netPnlDollar, currency, privacyMode, {
+                                signed: true,
+                              })}
+                            </span>
+                          </div>
                         </div>
 
-                        <div className="flex items-baseline gap-2 shrink-0 font-num">
-                          <span className="text-[11px] text-zinc-400">
-                            {tier.tradeCount > 0
-                              ? `${tier.winRatePercent.toFixed(0)}% WR · ${formatR(tier.avgR)}`
-                              : '0% WR · 0.00R'}
-                          </span>
-                          <span
-                            className={`text-xs font-bold ${
-                              tier.netPnlDollar > 0
-                                ? 'text-[#10B981]'
-                                : tier.netPnlDollar < 0
-                                ? 'text-[#F43F5E]'
-                                : 'text-zinc-500'
-                            }`}
-                          >
-                            {formatMoney(tier.netPnlDollar, currency, privacyMode, {
-                              signed: true,
-                            })}
-                          </span>
+                        <div className="h-1 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                          {barPct > 0 && (
+                            <motion.div
+                              initial={{ width: 0 }}
+                              animate={{ width: `${barPct}%` }}
+                              transition={{
+                                duration: 0.45,
+                                ease: 'easeOut',
+                                delay: Math.min(idx * 0.04, 0.2),
+                              }}
+                              className="h-full rounded-full"
+                              style={{ backgroundColor: tier.accent }}
+                            />
+                          )}
                         </div>
                       </div>
-
-                      <div className="h-1 w-full rounded-full bg-[#22222A] overflow-hidden">
-                        {barPct > 0 && (
-                          <motion.div
-                            initial={{ width: 0 }}
-                            animate={{ width: `${barPct}%` }}
-                            transition={{
-                              duration: 0.45,
-                              ease: 'easeOut',
-                              delay: Math.min(idx * 0.04, 0.2),
-                            }}
-                            className="h-full rounded-full"
-                            style={{ backgroundColor: tier.accent }}
-                          />
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
               )}
-            </motion.div>
-          </div>
+            </div>
+          </motion.div>
 
-          {/* Right (7 cols): Monthly PnL Calendar (expands cleanly down to bottom margin) */}
+          {/* Right (7 cols): Monthly PnL Calendar */}
           <motion.div
             {...bentoMotion(0.04)}
-            className="lg:col-span-7 rounded-3xl bg-[#0F0F13] border border-white/[0.06] p-4 flex flex-col gap-3 lg:h-full lg:self-stretch"
+            className="lg:col-span-7 rounded-3xl bg-[#0F0F13] border border-white/[0.08] p-6 flex flex-col gap-4 h-full"
           >
-            <div className="flex items-center justify-between gap-2 shrink-0">
-              <h3 className="text-sm font-semibold text-[#F4F4F5]">
-                {t(lang, 'monthlyPnlCalendar')}
-              </h3>
-              <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-3 shrink-0">
+              <div>
+                <h3 className="text-sm font-semibold text-[#F4F4F5]">
+                  {t(lang, 'monthlyPnlCalendar')}
+                </h3>
+                <div className="tabular-nums text-xs mt-1 flex items-center gap-2">
+                  <span
+                    className={`font-medium ${
+                      monthlyCalendarSummary.netPnl > 0
+                        ? 'text-emerald-400'
+                        : monthlyCalendarSummary.netPnl < 0
+                        ? 'text-rose-400'
+                        : 'text-zinc-400'
+                    }`}
+                  >
+                    {formatMoney(monthlyCalendarSummary.netPnl, currency, privacyMode, {
+                      signed: true,
+                    })}
+                  </span>
+                  <span className="text-zinc-600">·</span>
+                  <span className="text-zinc-400">
+                    <span className="text-emerald-400">{monthlyCalendarSummary.greenDays} green</span>
+                    {' / '}
+                    <span className="text-rose-400">{monthlyCalendarSummary.redDays} red</span>
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => shiftMonth(-1)}
-                  className="p-1.5 rounded-xl bg-[#22222A] border border-white/[0.08] text-zinc-400 hover:text-white cursor-pointer"
+                  className="p-1.5 rounded-full bg-[#16161B] border border-white/[0.08] text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
                   aria-label="Previous month"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
-                <span className="text-xs font-semibold text-[#F4F4F5] min-w-[110px] text-center">
+                <span className="text-[13px] font-semibold text-[#F4F4F5] min-w-[116px] text-center">
                   {calMonthLabel}
                 </span>
                 <button
                   type="button"
                   onClick={() => shiftMonth(1)}
-                  className="p-1.5 rounded-xl bg-[#22222A] border border-white/[0.08] text-zinc-400 hover:text-white cursor-pointer"
+                  className="p-1.5 rounded-full bg-[#16161B] border border-white/[0.08] text-zinc-400 hover:text-white hover:bg-white/[0.06] transition-colors cursor-pointer"
                   aria-label="Next month"
                 >
                   <ChevronRight className="h-4 w-4" />
@@ -3475,31 +3520,31 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
               </div>
             </div>
 
-            <div className="grid grid-cols-7 gap-1.5 text-center shrink-0">
+            <div className="grid grid-cols-7 gap-2 text-center shrink-0">
               {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((wd) => (
-                <div key={wd} className="text-[11px] font-medium text-zinc-500 py-0.5">
+                <div key={wd} className="text-xs font-medium text-zinc-500 py-0.5">
                   {wd}
                 </div>
               ))}
             </div>
 
-            <div className="grid grid-cols-7 gap-1.5 text-center lg:flex-1 lg:auto-rows-fr">
+            <div className="grid grid-cols-7 gap-2 flex-1 auto-rows-fr">
               {calendarCells.map((cell, idx) => {
                 if (!cell) {
-                  // Borderless empty leading pad cell
-                  return <div key={`pad_${idx}`} className="min-h-[52px] lg:min-h-[72px] h-full" />;
+                  return <div key={`pad_${idx}`} className="min-h-[76px] h-full" />;
                 }
                 const dayInfo = psychology.dayMap.get(cell.key);
                 const isSelected = selectedDayKey === cell.key;
 
                 if (!dayInfo) {
-                  // Subtle recessed empty day cell
                   return (
                     <div
                       key={cell.key}
-                      className="min-h-[52px] lg:min-h-[72px] h-full flex flex-col items-center justify-center rounded-xl bg-[#0D0D11]/85 border border-white/[0.06] text-zinc-500"
+                      className="rounded-xl p-2.5 flex flex-col justify-between min-h-[76px] h-full bg-[#131318] border border-white/[0.05]"
                     >
-                      <span className="font-num text-xs">{cell.day}</span>
+                      <span className="text-xs font-medium tabular-nums text-zinc-500 leading-none">
+                        {cell.day}
+                      </span>
                     </div>
                   );
                 }
@@ -3512,18 +3557,18 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                     key={cell.key}
                     type="button"
                     onClick={() => setSelectedDayKey((cur) => (cur === cell.key ? null : cell.key))}
-                    className={`min-h-[52px] lg:min-h-[72px] h-full flex flex-col items-center justify-center rounded-xl px-1 transition-colors cursor-pointer ${
+                    className={`rounded-xl p-2.5 flex flex-col justify-between min-h-[76px] h-full text-left transition-colors cursor-pointer ${
                       isProfit
-                        ? 'bg-emerald-500/15 border border-emerald-500/20 text-emerald-300'
+                        ? 'bg-emerald-500/[0.12] border border-emerald-500/25 text-emerald-400 hover:bg-emerald-500/[0.16]'
                         : isLoss
-                        ? 'bg-rose-500/15 border border-rose-500/20 text-rose-300'
-                        : 'bg-[#1B1B22] border border-white/[0.08] text-zinc-300'
+                        ? 'bg-rose-500/[0.12] border border-rose-500/25 text-rose-400 hover:bg-rose-500/[0.16]'
+                        : 'bg-[#16161C] border border-white/[0.08] text-zinc-300 hover:bg-[#1C1C24]'
                     } ${isSelected ? 'ring-1 ring-[#F4F4F5]' : ''}`}
                   >
-                    <span className="font-num text-xs opacity-80 leading-none">
+                    <span className="text-xs font-medium tabular-nums text-zinc-400 leading-none">
                       {cell.day}
                     </span>
-                    <span className="font-num text-[11px] font-semibold truncate max-w-full mt-1 leading-none">
+                    <span className="self-end text-[13px] font-semibold tabular-nums truncate max-w-full leading-none">
                       {formatMoney(dayInfo.pnl, currency, privacyMode, {
                         signed: true,
                         compact: true,
@@ -3540,30 +3585,30 @@ export function RecapTab({ data, privacyMode }: RecapTabProps) {
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.2, ease: BENTO_EASE }}
-                className="pt-2.5 border-t border-white/[0.06] space-y-1.5"
+                className="pt-3 border-t border-white/[0.07] space-y-2 shrink-0"
               >
                 <div className="flex items-center justify-between text-xs">
-                  <span className="font-num text-zinc-400">{selectedDayKey}</span>
+                  <span className="tabular-nums text-zinc-400">{selectedDayKey}</span>
                   <span
-                    className={`font-num font-semibold ${
+                    className={`tabular-nums font-semibold ${
                       selectedDayInfo.pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
                     }`}
                   >
                     {formatMoney(selectedDayInfo.pnl, currency, privacyMode, { signed: true })}
                   </span>
                 </div>
-                <div className="divide-y divide-white/[0.05] max-h-32 overflow-y-auto obsidian-scroll">
+                <div className="divide-y divide-white/[0.06] max-h-32 overflow-y-auto obsidian-scroll">
                   {selectedDayInfo.trades.map((tr) => (
                     <div key={tr.id} className="flex items-center justify-between py-1.5 text-xs">
                       <div className="flex items-center gap-2">
                         <TradeNumberBadge number={tr.tradeNumber} size="xs" />
-                        <span className="font-num font-semibold text-[#F4F4F5]">
+                        <span className="tabular-nums font-semibold text-[#F4F4F5]">
                           <PairLabel pair={tr.pair} />
                         </span>
                         <span className="text-zinc-500">{tr.status}</span>
                       </div>
                       <span
-                        className={`font-num font-semibold ${
+                        className={`tabular-nums font-semibold ${
                           tr.pnlDollar >= 0 ? 'text-emerald-400' : 'text-rose-400'
                         }`}
                       >
